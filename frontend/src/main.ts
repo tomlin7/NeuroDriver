@@ -145,15 +145,17 @@ class AIVehicle {
     targetSpeed: number;
     laneX: number;
     directionZ: number;
+    laneIndex: number;
+    isChangingLane: boolean = false;
+    laneChangeCooldown: number = 0;
 
     constructor(zOffset: number, lane: number, scene: THREE.Scene, physics: any) {
-        // Lanes: 0,1 are oncoming (Z+), 2,3 are forward (Z-)
         const lanePositions = [-6, -2, 2, 6];
+        this.laneIndex = lane;
         this.laneX = lanePositions[lane];
         this.directionZ = lane < 2 ? 1 : -1;
         this.targetSpeed = 10 + Math.random() * 15;
 
-        // Simple AI Box (Orange)
         const geometry = new THREE.BoxGeometry(2, 1.2, 4);
         const material = new THREE.MeshStandardMaterial({ color: 0xffa500 });
         this.mesh = new THREE.Mesh(geometry, material);
@@ -164,36 +166,126 @@ class AIVehicle {
 
         physics.addMesh(this.mesh, 1500);
         this.physicsBody = this.mesh.userData.physics.body;
-        // Face the correct direction
         if (this.directionZ > 0) this.mesh.rotation.y = Math.PI;
     }
 
-    update(playerZ: number) {
+    update(playerZ: number, playerPos: THREE.Vector3, playerSpeed: number, allVehicles: AIVehicle[]) {
         if (!this.physicsBody) return;
 
         const pos = this.physicsBody.translation();
+        this.laneChangeCooldown -= 1 / 60;
 
-        // Stable Velocity (Minimal Physics - No Acceleration)
-        // Maintain constant lane position and forward/backward velocity
-        const targetVelZ = this.directionZ * this.targetSpeed;
+        // Sensing
+        const lanePositions = [-6, -2, 2, 6];
+        let currentTargetSpeed = this.targetSpeed;
+        let blocked = false;
+        const scanAhead = 40;
+
+        for (const other of allVehicles) {
+            if (other === this) continue;
+            const otherPos = other.physicsBody.translation();
+            const sameLane = Math.abs(otherPos.x - this.laneX) < 1.0;
+            const isAhead = (this.directionZ < 0) ? (otherPos.z < pos.z) : (otherPos.z > pos.z);
+            const dist = Math.abs(otherPos.z - pos.z);
+
+            if (sameLane && isAhead && dist < scanAhead) {
+                blocked = true;
+                let leaderSpeed = other.targetSpeed;
+                // Reactive Braking: If gap < 20m, slow down more to restore it
+                if (dist < 20) leaderSpeed -= (20 - dist) * 0.8;
+                currentTargetSpeed = Math.min(currentTargetSpeed, leaderSpeed);
+            }
+        }
+
+        const playerInLane = Math.abs(playerPos.x - this.laneX) < 1.5;
+        const playerIsAhead = (this.directionZ < 0) ? (playerPos.z < pos.z) : (playerPos.z > pos.z);
+        const playerDist = Math.abs(playerPos.z - pos.z);
+        if (playerInLane && playerIsAhead && playerDist < scanAhead) {
+            blocked = true;
+            let pSpeed = Math.abs(playerSpeed);
+            if (playerDist < 20) pSpeed -= (20 - playerDist) * 0.8;
+            currentTargetSpeed = Math.min(currentTargetSpeed, pSpeed);
+        }
+
+        // Decision
+        if (blocked && !this.isChangingLane && this.laneChangeCooldown <= 0) {
+            const targetLane = (this.laneIndex % 2 === 0) ? this.laneIndex + 1 : this.laneIndex - 1;
+            const targetX = lanePositions[targetLane];
+
+            let targetLaneClear = true;
+            for (const other of allVehicles) {
+                if (other === this) continue;
+                const otherPos = other.physicsBody.translation();
+                const inTargetLane = Math.abs(otherPos.x - targetX) < 1.0;
+                if (!inTargetLane) continue;
+
+                const dist = Math.abs(otherPos.z - pos.z);
+                const isBehind = (this.directionZ < 0) ? (otherPos.z > pos.z) : (otherPos.z < pos.z);
+
+                if (dist < 15) {
+                    targetLaneClear = false;
+                    break;
+                }
+                if (isBehind && dist < 50) {
+                    const relativeSpeed = this.targetSpeed - other.targetSpeed;
+                    if (relativeSpeed < -5) {
+                        targetLaneClear = false;
+                        break;
+                    }
+                }
+            }
+
+            const playerInTarget = Math.abs(playerPos.x - targetX) < 1.5;
+            if (playerInTarget) {
+                const playerDist = Math.abs(playerPos.z - pos.z);
+                const playerIsBehind = (this.directionZ < 0) ? (playerPos.z > pos.z) : (playerPos.z < pos.z);
+                if (playerDist < 15) targetLaneClear = false;
+                if (playerIsBehind && playerDist < 60) {
+                    const relSpeed = this.targetSpeed - Math.abs(playerSpeed);
+                    if (relSpeed < -8) targetLaneClear = false;
+                }
+            }
+
+            if (targetLaneClear) {
+                this.laneIndex = targetLane;
+                this.laneX = targetX;
+                this.isChangingLane = true;
+                this.laneChangeCooldown = 5;
+            }
+        }
+
+        // Physics
+        const targetVelZ = this.directionZ * currentTargetSpeed;
         const currentLinvel = this.physicsBody.linvel();
-
-        // Use setLinvel for rock-solid constant movement, but keep X for lane-keeping
         const dx = this.laneX - pos.x;
+
+        // Smoother multiplier: 1.5 instead of 3.5
+        const lateralVel = dx * 1.5;
+
         this.physicsBody.setLinvel({
-            x: dx * 2, // Soft steering back to lane
-            y: currentLinvel.y, // Maintain gravity
+            x: lateralVel,
+            y: currentLinvel.y,
             z: targetVelZ
         }, true);
 
-        // 3. Visibility Culling
-        // Sync with despawn: 400m behind, 1000m ahead
+        if (this.isChangingLane && Math.abs(dx) < 0.2) {
+            this.isChangingLane = false;
+        }
+
         const distZ = pos.z - playerZ;
         this.mesh.visible = distZ < 350 && distZ > -950;
-
-        // Sync visual
         this.mesh.position.copy(pos);
-        this.mesh.quaternion.copy(this.physicsBody.rotation());
+
+        // Add visual tilt to simulate steering
+        const currentRotation = this.physicsBody.rotation();
+        const quat = new THREE.Quaternion(currentRotation.x, currentRotation.y, currentRotation.z, currentRotation.w);
+
+        if (Math.abs(lateralVel) > 0.1) {
+            const tiltAmount = Math.max(-0.25, Math.min(0.25, lateralVel * 0.08 * -this.directionZ));
+            const tiltQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), tiltAmount);
+            quat.multiply(tiltQuat);
+        }
+        this.mesh.quaternion.copy(quat);
     }
 
     dispose(scene: THREE.Scene, physics: any) {
@@ -220,42 +312,35 @@ class AIVehicle {
 class TrafficManager {
     vehicles: AIVehicle[] = [];
     nextSpawnZ = 0;
+    spawnTimer = 0;
 
     update(playerZ: number, scene: THREE.Scene, physics: any) {
-        // Spawn every 40m travelled, instead of a narrow 50m window
-        if (Math.abs(playerZ - this.nextSpawnZ) > 40) {
-            this.nextSpawnZ = playerZ; // Always update trigger to prevent stall
+        this.spawnTimer += 1 / 60;
+
+        const distTrigger = Math.abs(playerZ - this.nextSpawnZ) > 40;
+        const timeTrigger = this.spawnTimer > 2.5; // Spawn every 2.5s if stationary
+
+        if (distTrigger || timeTrigger) {
+            this.nextSpawnZ = playerZ;
+            this.spawnTimer = 0;
 
             if (this.vehicles.length < 40) {
                 const lane = Math.floor(Math.random() * 4);
-
-                // Oncoming: Always far ahead
-                // Forward: Randomly ahead (to overtake) or behind (to be passed)
-                let spawnOffset = 0;
-                if (lane < 2) {
-                    spawnOffset = -600; // Oncoming far ahead
-                } else {
-                    spawnOffset = Math.random() < 0.5 ? -450 : 150; // Forward ahead or behind
-                }
-
+                let spawnOffset = (lane < 2) ? -600 : (Math.random() < 0.5 ? -450 : 150);
                 const z = playerZ + spawnOffset;
-
-                // Anti-Overlap Check
                 const isClear = this.vehicles.every(v => Math.abs(v.mesh.position.z - z) > 35);
-
                 if (isClear) {
                     this.vehicles.push(new AIVehicle(z, lane, scene, physics));
                 }
             }
         }
 
-        // Update and Cleanup
+        const pSpeed = car ? (chassis.linvel().z) : 0;
+        const pPos = car ? car.position : new THREE.Vector3();
         for (let i = this.vehicles.length - 1; i >= 0; i--) {
             const v = this.vehicles[i];
-            v.update(playerZ);
-
+            v.update(playerZ, pPos, pSpeed, this.vehicles);
             const distZ = v.mesh.position.z - playerZ;
-            // Prune if outside active road: 400m behind, 1000m ahead
             if (distZ > 400 || distZ < -1000) {
                 v.dispose(scene, physics);
                 this.vehicles.splice(i, 1);
@@ -307,8 +392,6 @@ async function init() {
     controls.target.set(0, 2, 0);
     controls.update();
 
-    // World and Traffic will be initialized after physics
-
     stats = new Stats();
     document.body.appendChild(stats.dom);
 
@@ -342,9 +425,8 @@ async function init() {
 
             if (viewMode === 'third') {
                 controls.enabled = true;
-                // Reset to a good follow distance
                 if (car) {
-                    const resetOffset = new THREE.Vector3(0, 4, 10); // Standard follow position
+                    const resetOffset = new THREE.Vector3(0, 4, 10);
                     resetOffset.applyQuaternion(car.quaternion);
                     camera.position.copy(car.position).add(resetOffset);
                     controls.update();
@@ -369,10 +451,7 @@ async function init() {
             const sensitivity = 0.002;
             lookYaw -= e.movementX * sensitivity;
             lookPitch -= e.movementY * sensitivity;
-
-            // Constrain pitch to look forward/up/down only
             lookPitch = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, lookPitch));
-            // Constrain yaw to see mirrors/dashboard
             lookYaw = Math.max(-Math.PI / 1.5, Math.min(Math.PI / 1.5, lookYaw));
         }
     });
@@ -385,124 +464,82 @@ async function init() {
 }
 
 async function initPhysics() {
-    // RapierPhysics handles its own internal setInterval loop for world.step()
     physics = await RapierPhysics();
     physicsHelper = new RapierHelper(physics.world);
     scene.add(physicsHelper);
-    // physics.addScene(scene); // We manage ground manually per chunk
     await createCar();
 }
 
 async function createCar() {
     const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/'); // Reliable CDN path
-
+    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
     const loader = new GLTFLoader();
     loader.setDRACOLoader(dracoLoader);
 
     const gltf = await loader.loadAsync('models/ferrari/ferrari.glb');
     const ferrariModel = gltf.scene;
-
-    // Master wrapper to sync with physics
     car = new THREE.Group();
     scene.add(car);
 
-    // Premium Materials from User Reference
-    const bodyMaterial = new THREE.MeshPhysicalMaterial({
-        color: 0xff0000, metalness: 1.0, roughness: 0.5, clearcoat: 1.0, clearcoatRoughness: 0.03
-    });
-
-    const detailsMaterial = new THREE.MeshStandardMaterial({
-        color: 0xffffff, metalness: 1.0, roughness: 0.5
-    });
-
-    const glassMaterial = new THREE.MeshPhysicalMaterial({
-        color: 0xffffff, metalness: 0.25, roughness: 0, transmission: 1.0, transparent: true
-    });
+    const bodyMaterial = new THREE.MeshPhysicalMaterial({ color: 0xff0000, metalness: 1.0, roughness: 0.5, clearcoat: 1.0, clearcoatRoughness: 0.03 });
+    const detailsMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1.0, roughness: 0.5 });
+    const glassMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0, transmission: 1.0, transparent: true });
 
     const steeringParts: THREE.Object3D[] = [];
     ferrariModel.traverse((child: any) => {
         if (child.isMesh) {
             child.castShadow = true;
             child.receiveShadow = true;
-
-            // Assign materials by name mapping
             if (child.name.includes('body')) child.material = bodyMaterial;
             if (child.name.includes('rim') || child.name.includes('trim')) child.material = detailsMaterial;
             if (child.name.includes('glass')) child.material = glassMaterial;
-
-            if (child.name.startsWith('steering') && child.name !== 'steering_column') {
-                steeringParts.push(child);
-            }
+            if (child.name.startsWith('steering') && child.name !== 'steering_column') steeringParts.push(child);
         }
     });
 
     if (steeringParts.length > 0) {
         steeringWheel = new THREE.Group();
         const pivotPart = ferrariModel.getObjectByName('steering_centre') || steeringParts[0];
-
-        // Match the pivot part's world transform
         ferrariModel.updateMatrixWorld(true);
         pivotPart.getWorldPosition(steeringWheel.position);
         pivotPart.getWorldQuaternion(steeringWheel.quaternion);
-
-        scene.add(steeringWheel); // Move to scene to use .attach() safely
-
-        steeringParts.forEach(part => {
-            steeringWheel!.attach(part);
-        });
-
-        ferrariModel.add(steeringWheel); // Add as child of model
-        ferrariModel.worldToLocal(steeringWheel.position); // Back to local space
-        // Reset rotation for local animation (the attach() preserved the orientation)
+        scene.add(steeringWheel);
+        steeringParts.forEach(part => steeringWheel!.attach(part));
+        ferrariModel.add(steeringWheel);
+        ferrariModel.worldToLocal(steeringWheel.position);
     }
 
-    // Offset the body only within the master wrapper
-    // The model's origin is at its bottom, physics center is middle.
     ferrariModel.position.y = -0.52;
     car.add(ferrariModel);
-    // AO Shadow Plane from User Reference
     new THREE.TextureLoader().load('models/ferrari/ferrari_ao.png', (shadow) => {
-        const mesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.655 * 4, 1.3 * 4),
-            new THREE.MeshBasicMaterial({
-                map: shadow, blending: THREE.MultiplyBlending, toneMapped: false, transparent: true, premultipliedAlpha: true
-            })
-        );
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.655 * 4, 1.3 * 4), new THREE.MeshBasicMaterial({ map: shadow, blending: THREE.MultiplyBlending, toneMapped: false, transparent: true, premultipliedAlpha: true }));
         mesh.rotation.x = -Math.PI / 2;
         mesh.position.y = 0.01;
         mesh.renderOrder = 2;
-        ferrariModel.add(mesh); // Add to model
+        ferrariModel.add(mesh);
     });
 
-    // Use a proxy box for physics registration
     proxyBox = new THREE.Mesh(new THREE.BoxGeometry(2, 0.6, 4.2));
-    proxyBox.position.set(10, 0.5, 0); // Start on the right shoulder (sideway)
+    proxyBox.position.set(10, 0.5, 0);
     proxyBox.visible = false;
     scene.add(proxyBox);
 
     physics.addMesh(proxyBox, 1500, 0.5);
     chassis = proxyBox.userData.physics.body;
     vehicleController = physics.world.createVehicleController(chassis);
-
-    // Sync camera state with spawn position to prevent jump
     lastCarPosition.set(10, 0.5, 0);
 
     wheels = [];
-    // Ferrari wheel positions - shifted forward to match wells
     addWheel(0, { x: -0.9, y: 0.0, z: -1.15 });
     addWheel(1, { x: 0.9, y: 0.0, z: -1.15 });
     addWheel(2, { x: -0.9, y: 0.0, z: 1.50 });
     addWheel(3, { x: 0.9, y: 0.0, z: 1.50 });
-
-    vehicleController.setWheelSteering(0, Math.PI / 4);
-    vehicleController.setWheelSteering(1, Math.PI / 4);
 }
 
 function addWheel(index: number, pos: any) {
     const wheelRadius = 0.4;
     const wheelWidth = 0.4;
-    const suspensionRestLength = 0.3; // Slammed sports car stance
+    const suspensionRestLength = 0.3;
     const wheelDirection = { x: 0, y: -1, z: 0 };
     const wheelAxle = { x: -1, y: 0, z: 0 };
 
@@ -511,13 +548,11 @@ function addWheel(index: number, pos: any) {
     vehicleController.setWheelFrictionSlip(index, 1000.0);
     vehicleController.setWheelSteering(index, pos.z < 0);
 
-    // Create a hidden placeholder to track physics
     const wheel = new THREE.Object3D();
     wheel.position.copy(pos);
     wheels.push(wheel);
     car.add(wheel);
 
-    // Try to find the actual Ferrari wheel in the scene and parent it to our proxy
     const wheelNames = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
     const actualWheel = car.getObjectByName(wheelNames[index]);
     if (actualWheel) {
@@ -540,11 +575,8 @@ function updateWheels() {
     const up = new THREE.Vector3(0, 1, 0);
     const axle = new THREE.Vector3(-1, 0, 0);
 
-    // Calculate speed based on linear velocity (forward/backward)
     const linvel = chassis.linvel();
     const velocity = new THREE.Vector3(linvel.x, linvel.y, linvel.z);
-
-    // Project velocity onto car's forward axis to get speed
     const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(car.quaternion);
     const speed = velocity.dot(forward);
 
@@ -558,19 +590,15 @@ function updateWheels() {
         const suspension = vehicleController.wheelSuspensionLength(index) || 0;
         const steering = vehicleController.wheelSteering(index) || 0;
 
-        // Accumulate rotation
         wheelRotations[index] += rotationIncrement;
-        const rotationRad = wheelRotations[index];
-
         wheel.position.y = connection - suspension;
         wheelSteeringQuat.setFromAxisAngle(up, steering);
-        wheelRotationQuat.setFromAxisAngle(axle, rotationRad);
+        wheelRotationQuat.setFromAxisAngle(axle, wheelRotations[index]);
         wheel.quaternion.multiplyQuaternions(wheelSteeringQuat, wheelRotationQuat);
     });
 
     if (steeringWheel) {
         const steering = vehicleController.wheelSteering(0) || 0;
-        // Reduce multiplier for a more realistic visual rotation
         steeringWheel.rotation.y = -steering * 3;
     }
 }
@@ -578,7 +606,6 @@ function updateWheels() {
 function updateCarControl() {
     if (!chassis || !chassis.isValid()) return;
     if (movement.reset) {
-        // Reset to shoulder position (parking sideway)
         chassis.setTranslation({ x: 10, y: 1, z: 0 }, true);
         chassis.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
         chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -589,67 +616,42 @@ function updateCarControl() {
     }
 
     let accelerateForce = 0;
-    if (movement.forward < 0) {
-        accelerateForce = movement.accelerateForce.value - movement.accelerateForce.step;
-        if (accelerateForce < movement.accelerateForce.min) accelerateForce = movement.accelerateForce.min;
-    } else if (movement.forward > 0) {
-        accelerateForce = movement.accelerateForce.value + movement.accelerateForce.step;
-        if (accelerateForce > movement.accelerateForce.max) accelerateForce = movement.accelerateForce.max;
-    } else {
-        if (chassis.isSleeping()) chassis.wakeUp();
-    }
+    if (movement.forward < 0) accelerateForce = Math.max(movement.accelerateForce.min, movement.accelerateForce.value - movement.accelerateForce.step);
+    else if (movement.forward > 0) accelerateForce = Math.min(movement.accelerateForce.max, movement.accelerateForce.value + movement.accelerateForce.step);
+    else if (chassis.isSleeping()) chassis.wakeUp();
     movement.accelerateForce.value = accelerateForce;
 
     let brakeForce = 0;
-    if (movement.brake > 0) {
-        brakeForce = movement.brakeForce.value + movement.brakeForce.step;
-        if (brakeForce > movement.brakeForce.max) brakeForce = movement.brakeForce.max;
-    }
+    if (movement.brake > 0) brakeForce = Math.min(movement.brakeForce.max, movement.brakeForce.value + movement.brakeForce.step);
     movement.brakeForce.value = brakeForce;
 
     const engineForce = accelerateForce;
-    vehicleController.setWheelEngineForce(0, engineForce);
-    vehicleController.setWheelEngineForce(1, engineForce);
-    vehicleController.setWheelEngineForce(2, engineForce);
-    vehicleController.setWheelEngineForce(3, engineForce);
+    for (let i = 0; i < 4; i++) vehicleController.setWheelEngineForce(i, engineForce);
 
     const linvel = chassis.linvel();
     const speed = Math.sqrt(linvel.x * linvel.x + linvel.y * linvel.y + linvel.z * linvel.z);
 
-    // Progressive Steering Rack
-    const steerTarget = movement.right; // 1, -1, or 0
-    const steerRate = 1.5; // Units per second
+    const steerTarget = movement.right;
+    const steerRate = 1.5;
     const dt = 1 / 60;
 
-    if (steerTarget !== 0) {
-        movement.steeringValue += steerTarget * steerRate * dt;
-    } else {
-        // Return to center
-        if (movement.steeringValue > 0) {
-            movement.steeringValue = Math.max(0, movement.steeringValue - steerRate * 1.5 * dt);
-        } else if (movement.steeringValue < 0) {
-            movement.steeringValue = Math.min(0, movement.steeringValue + steerRate * 1.5 * dt);
-        }
+    if (steerTarget !== 0) movement.steeringValue += steerTarget * steerRate * dt;
+    else {
+        if (movement.steeringValue > 0) movement.steeringValue = Math.max(0, movement.steeringValue - steerRate * 1.5 * dt);
+        else if (movement.steeringValue < 0) movement.steeringValue = Math.min(0, movement.steeringValue + steerRate * 1.5 * dt);
     }
-    // Clamp steering value
     movement.steeringValue = Math.max(-1, Math.min(1, movement.steeringValue));
 
-    // Scale max steering angle down even more aggressively
     const baseSteerAngle = Math.PI / 4;
-    const speedFactor = Math.max(0.15, 1.0 - (speed / 60)); // Taper down to 15% authority at 60m/s
-    const dynamicSteerAngle = baseSteerAngle * speedFactor;
-
-    // Use steeringValue instead of direct movement.right
+    const dynamicSteerAngle = baseSteerAngle * Math.max(0.15, 1.0 - (speed / 60));
     const steering = dynamicSteerAngle * movement.steeringValue;
 
     vehicleController.setWheelSteering(0, steering);
     vehicleController.setWheelSteering(1, steering);
 
-    // Steer-Aware Velocity Capping (Lowered to 70 m/s base)
-    // Reduce max speed further if the user is steering hard
     const steerIntensity = Math.abs(steering) / baseSteerAngle;
     const baseMaxSpeed = 70;
-    const finalMaxSpeed = baseMaxSpeed * (1.0 - steerIntensity * 0.4); // Drop cap by up to 40% during hard turns
+    const finalMaxSpeed = baseMaxSpeed * (1.0 - steerIntensity * 0.4);
 
     if (speed > finalMaxSpeed) {
         const factor = finalMaxSpeed / speed;
@@ -657,10 +659,7 @@ function updateCarControl() {
     }
 
     const wheelBrake = movement.brake * brakeForce;
-    vehicleController.setWheelBrake(0, wheelBrake);
-    vehicleController.setWheelBrake(1, wheelBrake);
-    vehicleController.setWheelBrake(2, wheelBrake);
-    vehicleController.setWheelBrake(3, wheelBrake);
+    for (let i = 0; i < 4; i++) vehicleController.setWheelBrake(i, wheelBrake);
 }
 
 function onWindowResize() {
@@ -671,53 +670,38 @@ function onWindowResize() {
 
 function animate() {
     if (!physics || !physics.world) return;
-
-    // 0. Manual Physics Step (Synchronized)
     physics.step();
 
-    // 1. Logic & World Updates (Before physics modifications)
     if (car) {
         worldManager.update(car.position.z, scene, physics);
         trafficManager.update(car.position.z, scene, physics);
     }
 
-    // 2. Control Updates 
     if (vehicleController && chassis && chassis.isValid()) {
         updateCarControl();
         vehicleController.updateVehicle(1 / 60);
     }
 
-    // 3. Physics Visual Sync
     if (chassis && car && proxyBox && chassis.isValid()) {
         car.position.copy(proxyBox.position);
         car.quaternion.copy(proxyBox.quaternion);
     }
 
-    if (vehicleController) {
-        updateWheels();
-    }
+    if (vehicleController) updateWheels();
 
     if (controls && car) {
         if (viewMode === 'third') {
-            // Pinned Follow: Maintain relative offset as car moves
             const delta = new THREE.Vector3().subVectors(car.position, lastCarPosition);
             camera.position.add(delta);
             lastCarPosition.copy(car.position);
-
             controls.target.copy(car.position);
             controls.update();
         } else {
-            // First Person View 
-            const cameraOffset = new THREE.Vector3(-0.35, 0.50, 0.2);
-            cameraOffset.applyQuaternion(car.quaternion);
+            const cameraOffset = new THREE.Vector3(-0.35, 0.50, 0.2).applyQuaternion(car.quaternion);
             camera.position.copy(car.position).add(cameraOffset);
-
-            // Combine car rotation with mouse look
             const carQuat = car.quaternion.clone();
             const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lookYaw);
             const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lookPitch);
-
-            // Order: Car Rotation -> Head Yaw -> Head Pitch
             camera.quaternion.copy(carQuat).multiply(yawQuat).multiply(pitchQuat);
         }
     }
