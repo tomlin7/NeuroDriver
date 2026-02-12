@@ -10,6 +10,8 @@ let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRe
 let physics: any, physicsHelper: any, controls: OrbitControls;
 let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
 let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
+let viewMode: 'third' | 'first' = 'third';
+let lookYaw = 0, lookPitch = 0;
 
 init();
 
@@ -128,6 +130,27 @@ async function init() {
         if (e.key === 'd' || e.key === 'ArrowRight') movement.right = -1;
         if (e.key === 'r') movement.reset = true;
         if (e.key === ' ') movement.brake = 1;
+        if (e.key === 'v') {
+            viewMode = viewMode === 'third' ? 'first' : 'third';
+            const statusEl = document.getElementById('view-status');
+            if (statusEl) {
+                statusEl.innerText = viewMode === 'third' ? 'View: Third Person' : 'View: First Person';
+                statusEl.style.color = viewMode === 'third' ? '#ff0000' : '#00ff00';
+            }
+
+            if (viewMode === 'third') {
+                controls.enabled = true;
+                // Reset to a good follow distance
+                if (car) {
+                    const resetOffset = new THREE.Vector3(0, 4, 10); // Standard follow position
+                    resetOffset.applyQuaternion(car.quaternion);
+                    camera.position.copy(car.position).add(resetOffset);
+                    controls.update();
+                }
+            } else {
+                controls.enabled = false;
+            }
+        }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -138,6 +161,25 @@ async function init() {
     });
 
     window.addEventListener('resize', onWindowResize, false);
+
+    window.addEventListener('mousemove', (e) => {
+        if (viewMode === 'first') {
+            const sensitivity = 0.002;
+            lookYaw -= e.movementX * sensitivity;
+            lookPitch -= e.movementY * sensitivity;
+
+            // Constrain pitch to look forward/up/down only
+            lookPitch = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, lookPitch));
+            // Constrain yaw to see mirrors/dashboard
+            lookYaw = Math.max(-Math.PI / 1.5, Math.min(Math.PI / 1.5, lookYaw));
+        }
+    });
+
+    renderer.domElement.addEventListener('click', () => {
+        if (viewMode === 'first') {
+            renderer.domElement.requestPointerLock();
+        }
+    });
 }
 
 async function initPhysics() {
@@ -365,8 +407,23 @@ function animate() {
         updateWheels();
     }
     if (controls && car) {
-        controls.target.copy(car.position);
-        controls.update();
+        if (viewMode === 'third') {
+            controls.target.copy(car.position);
+            controls.update();
+        } else {
+            // First Person View 
+            const cameraOffset = new THREE.Vector3(-0.35, 0.45, 0);
+            cameraOffset.applyQuaternion(car.quaternion);
+            camera.position.copy(car.position).add(cameraOffset);
+
+            // Combine car rotation with mouse look
+            const carQuat = car.quaternion.clone();
+            const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lookYaw);
+            const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lookPitch);
+
+            // Order: Car Rotation -> Head Yaw -> Head Pitch
+            camera.quaternion.copy(carQuat).multiply(yawQuat).multiply(pitchQuat);
+        }
     }
     if (physicsHelper) physicsHelper.update();
     renderer.render(scene, camera);
