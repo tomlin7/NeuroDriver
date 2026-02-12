@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RapierPhysics } from 'three/addons/physics/RapierPhysics.js';
+import { RapierPhysics } from './physics';
 import { RapierHelper } from 'three/addons/helpers/RapierHelper.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -12,6 +12,250 @@ let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleCont
 let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
 let viewMode: 'third' | 'first' = 'third';
 let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
+let lastCarPosition = new THREE.Vector3();
+
+// Infinite World & Traffic State
+class WorldChunk {
+    index: number;
+    zOffset: number;
+    meshes: THREE.Object3D[] = [];
+    physicsBody: any;
+
+    constructor(index: number, scene: THREE.Scene, physics: any) {
+        this.index = index;
+        const length = 100;
+        this.zOffset = index * length;
+
+        // Ground Mesh (Visual)
+        const geometry = new THREE.BoxGeometry(100, 0.5, length);
+        const material = new THREE.MeshStandardMaterial({ color: 0xFFFFFF });
+        const ground = new THREE.Mesh(geometry, material);
+        ground.receiveShadow = true;
+        ground.position.set(0, -0.25, this.zOffset);
+        scene.add(ground);
+        this.meshes.push(ground);
+
+        // Grid Texture (Standard Three.js helper texture)
+        new THREE.TextureLoader().load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/grid.png', (texture) => {
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.repeat.set(80, 80);
+            ground.material.map = texture;
+            ground.material.needsUpdate = true;
+        });
+
+        // Road Surfacing (Asphalt)
+        const roadWidth = 24;
+        const asphaltGeo = new THREE.PlaneGeometry(roadWidth, length);
+        const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a });
+        const asphalt = new THREE.Mesh(asphaltGeo, asphaltMat);
+        asphalt.rotation.x = -Math.PI / 2;
+        asphalt.position.set(0, 0.01, this.zOffset);
+        asphalt.receiveShadow = true;
+        scene.add(asphalt);
+        this.meshes.push(asphalt);
+
+        // Lane Markings
+        const createLine = (w: number, l: number, x: number, relativeZ: number, color: number = 0xffffff) => {
+            const geo = new THREE.PlaneGeometry(w, l);
+            const mat = new THREE.MeshStandardMaterial({ color });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.rotation.x = -Math.PI / 2;
+            mesh.position.set(x, 0.02, this.zOffset + relativeZ);
+            scene.add(mesh);
+            this.meshes.push(mesh);
+        };
+
+        // Dashed Marking Loop
+        for (let i = -50; i < 50; i += 10) {
+            createLine(0.2, 5, 0, i + 5);      // Center Line
+            createLine(0.1, 4, -4, i + 5, 0x888888); // Left lane separator
+            createLine(0.1, 4, 4, i + 5, 0x888888);  // Right lane separator
+        }
+
+        // Side Solid Lines
+        createLine(0.3, length, -8, 0); // Outer Left marker
+        createLine(0.3, length, 8, 0);  // Outer Right marker
+
+        // Physics Ground
+        const physicsMesh = new THREE.Mesh(new THREE.BoxGeometry(100, 0.5, length));
+        physicsMesh.position.set(0, -0.25, this.zOffset);
+        physicsMesh.visible = false;
+        scene.add(physicsMesh);
+        physics.addMesh(physicsMesh, 0); // mass 0 for static
+        this.physicsBody = physicsMesh.userData.physics.body;
+        this.meshes.push(physicsMesh);
+    }
+
+    dispose(scene: THREE.Scene, physics: any) {
+        this.meshes.forEach(m => {
+            scene.remove(m);
+            if ((m as any).geometry) (m as any).geometry.dispose();
+            if ((m as any).material) {
+                if (Array.isArray((m as any).material)) {
+                    (m as any).material.forEach((mat: any) => mat.dispose());
+                } else {
+                    (m as any).material.dispose();
+                }
+            }
+        });
+        if (this.physicsBody) {
+            try {
+                physics.world.removeRigidBody(this.physicsBody);
+            } catch (e) {
+                console.warn("Chunk physics body already gone or invalid");
+            }
+            this.physicsBody = null;
+        }
+    }
+}
+
+class WorldManager {
+    chunks: Map<number, WorldChunk> = new Map();
+    chunkLength = 100;
+
+    update(playerZ: number, scene: THREE.Scene, physics: any) {
+        const currentChunkIdx = Math.round(playerZ / this.chunkLength);
+
+        // Ensure 10 chunks ahead (negative Z) and 2 behind (positive Z)
+        for (let i = currentChunkIdx - 10; i <= currentChunkIdx + 2; i++) {
+            if (!this.chunks.has(i)) {
+                this.chunks.set(i, new WorldChunk(i, scene, physics));
+            }
+        }
+
+        // Cleanup distant chunks
+        for (const [idx, chunk] of this.chunks) {
+            // Aggressive Destruction: If it's more than 4 chunks behind (400m), kill it.
+            // We keep a bit more forward (10 chunks) but cull behind quickly.
+            const dist = idx - currentChunkIdx;
+            if (dist > 4 || dist < -15) {
+                chunk.dispose(scene, physics);
+                this.chunks.delete(idx);
+            }
+        }
+    }
+}
+
+const worldManager = new WorldManager();
+
+class AIVehicle {
+    mesh: THREE.Mesh;
+    physicsBody: any;
+    targetSpeed: number;
+    laneX: number;
+    directionZ: number;
+
+    constructor(zOffset: number, lane: number, scene: THREE.Scene, physics: any) {
+        // Lanes: 0,1 are oncoming (Z+), 2,3 are forward (Z-)
+        const lanePositions = [-6, -2, 2, 6];
+        this.laneX = lanePositions[lane];
+        this.directionZ = lane < 2 ? 1 : -1;
+        this.targetSpeed = 10 + Math.random() * 15;
+
+        // Simple AI Box (Orange)
+        const geometry = new THREE.BoxGeometry(2, 1.2, 4);
+        const material = new THREE.MeshStandardMaterial({ color: 0xffa500 });
+        this.mesh = new THREE.Mesh(geometry, material);
+        this.mesh.castShadow = true;
+
+        this.mesh.position.set(this.laneX, 0.6, zOffset);
+        scene.add(this.mesh);
+
+        physics.addMesh(this.mesh, 1500);
+        this.physicsBody = this.mesh.userData.physics.body;
+        // Face the correct direction
+        if (this.directionZ > 0) this.mesh.rotation.y = Math.PI;
+    }
+
+    update(playerZ: number) {
+        if (!this.physicsBody) return;
+
+        const pos = this.physicsBody.translation();
+
+        // Stable Velocity (Minimal Physics - No Acceleration)
+        // Maintain constant lane position and forward/backward velocity
+        const targetVelZ = this.directionZ * this.targetSpeed;
+        const currentLinvel = this.physicsBody.linvel();
+
+        // Use setLinvel for rock-solid constant movement, but keep X for lane-keeping
+        const dx = this.laneX - pos.x;
+        this.physicsBody.setLinvel({
+            x: dx * 2, // Soft steering back to lane
+            y: currentLinvel.y, // Maintain gravity
+            z: targetVelZ
+        }, true);
+
+        // 3. Visibility Culling
+        // Sync with despawn: 400m behind, 1000m ahead
+        const distZ = pos.z - playerZ;
+        this.mesh.visible = distZ < 350 && distZ > -950;
+
+        // Sync visual
+        this.mesh.position.copy(pos);
+        this.mesh.quaternion.copy(this.physicsBody.rotation());
+    }
+
+    dispose(scene: THREE.Scene, physics: any) {
+        scene.remove(this.mesh);
+        if (this.mesh.geometry) this.mesh.geometry.dispose();
+        if (this.mesh.material) {
+            if (Array.isArray(this.mesh.material)) {
+                this.mesh.material.forEach(m => m.dispose());
+            } else {
+                this.mesh.material.dispose();
+            }
+        }
+        if (this.physicsBody) {
+            try {
+                physics.world.removeRigidBody(this.physicsBody);
+            } catch (e) {
+                console.warn("AI physics body already gone or invalid");
+            }
+            this.physicsBody = null;
+        }
+    }
+}
+
+class TrafficManager {
+    vehicles: AIVehicle[] = [];
+    nextSpawnZ = 0;
+
+    update(playerZ: number, scene: THREE.Scene, physics: any) {
+        if (Math.abs(playerZ - this.nextSpawnZ) < 50 && this.vehicles.length < 25) {
+            const lane = Math.floor(Math.random() * 4);
+
+            // New Spawning Logic:
+            // Lanes 0,1 (Oncoming): Spawn far ahead (-600m)
+            // Lanes 2,3 (Forward): Spawn behind (+150m) to allow overtaking
+            const spawnOffset = lane < 2 ? -600 : 150;
+            const z = playerZ + spawnOffset;
+
+            // Anti-Overlap Check
+            const isClear = this.vehicles.every(v => Math.abs(v.mesh.position.z - z) > 35);
+
+            if (isClear) {
+                this.vehicles.push(new AIVehicle(z, lane, scene, physics));
+                this.nextSpawnZ = playerZ;
+            }
+        }
+
+        // Update and Cleanup
+        for (let i = this.vehicles.length - 1; i >= 0; i--) {
+            const v = this.vehicles[i];
+            v.update(playerZ);
+
+            const distZ = v.mesh.position.z - playerZ;
+            // Prune if outside active road: 400m behind, 1000m ahead
+            if (distZ > 400 || distZ < -1000) {
+                v.dispose(scene, physics);
+                this.vehicles.splice(i, 1);
+            }
+        }
+    }
+}
+
+const trafficManager = new TrafficManager();
 
 init();
 
@@ -54,59 +298,7 @@ async function init() {
     controls.target.set(0, 2, 0);
     controls.update();
 
-    const geometry = new THREE.BoxGeometry(100, 0.5, 100);
-    const material = new THREE.MeshStandardMaterial({ color: 0xFFFFFF });
-    const ground = new THREE.Mesh(geometry, material);
-    ground.receiveShadow = true;
-    ground.position.set(0, -0.25, 0);
-    ground.userData.physics = { mass: 0 };
-    scene.add(ground);
-
-    // Road Surfacing (Asphalt)
-    const roadWidth = 24;
-    const roadLength = 100;
-    const asphaltGeo = new THREE.PlaneGeometry(roadWidth, roadLength);
-    const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a }); // Dark asphalt
-    const asphalt = new THREE.Mesh(asphaltGeo, asphaltMat);
-    asphalt.rotation.x = -Math.PI / 2;
-    asphalt.position.y = 0.01; // Slightly above ground to prevent Z-fighting
-    asphalt.receiveShadow = true;
-    scene.add(asphalt);
-
-    // Lane Markings helper
-    const createLine = (w: number, l: number, x: number, z: number, color: number = 0xffffff) => {
-        const geo = new THREE.PlaneGeometry(w, l);
-        const mat = new THREE.MeshStandardMaterial({ color });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.position.set(x, 0.02, z);
-        scene.add(mesh);
-    };
-
-    // Dashed Marking Loop
-    for (let i = -50; i < 50; i += 10) {
-        createLine(0.2, 5, 0, i + 5);      // Center Line
-        createLine(0.1, 4, -4, i + 5, 0x888888); // Left lane separator
-        createLine(0.1, 4, 4, i + 5, 0x888888);  // Right lane separator
-    }
-
-    // Side Solid Lines (Demarcating 4 lanes of 4m each = 16m total)
-    // Road is 24m wide, so 12m each side. 
-    // Lanes end at +/- 8m. Shoulders are from 8m to 12m.
-    createLine(0.3, roadLength, -8, 0); // Outer Left marker
-    createLine(0.3, roadLength, 8, 0);  // Outer Right marker
-
-    // Edge markings (Road Boundaries)
-    createLine(0.4, roadLength, -roadWidth / 2 + 0.1, 0, 0x444444); // Far Left Edge
-    createLine(0.4, roadLength, roadWidth / 2 - 0.1, 0, 0x444444);  // Far Right Edge
-
-    new THREE.TextureLoader().load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/grid.png', function (texture) {
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.repeat.set(80, 80);
-        ground.material.map = texture;
-        ground.material.needsUpdate = true;
-    });
+    // World and Traffic will be initialized after physics
 
     stats = new Stats();
     document.body.appendChild(stats.dom);
@@ -119,6 +311,7 @@ async function init() {
         right: 0,
         brake: 0,
         reset: false,
+        steeringValue: 0,
         accelerateForce: { value: 0, min: -2000, max: 2000, step: 40 },
         brakeForce: { value: 0, min: 0, max: 100, step: 5 }
     };
@@ -187,7 +380,7 @@ async function initPhysics() {
     physics = await RapierPhysics();
     physicsHelper = new RapierHelper(physics.world);
     scene.add(physicsHelper);
-    physics.addScene(scene);
+    // physics.addScene(scene); // We manage ground manually per chunk
     await createCar();
 }
 
@@ -328,7 +521,7 @@ function addWheel(index: number, pos: any) {
 }
 
 function updateWheels() {
-    if (vehicleController === undefined || !chassis) return;
+    if (vehicleController === undefined || !chassis || !chassis.isValid()) return;
     const wheelSteeringQuat = new THREE.Quaternion();
     const wheelRotationQuat = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -370,6 +563,7 @@ function updateWheels() {
 }
 
 function updateCarControl() {
+    if (!chassis || !chassis.isValid()) return;
     if (movement.reset) {
         chassis.setTranslation({ x: 0, y: 1, z: 0 }, true);
         chassis.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
@@ -405,12 +599,48 @@ function updateCarControl() {
     vehicleController.setWheelEngineForce(2, engineForce);
     vehicleController.setWheelEngineForce(3, engineForce);
 
-    const currentSteering = vehicleController.wheelSteering(0);
-    const steerDirection = movement.right;
-    const steerAngle = Math.PI / 4;
-    const steering = THREE.MathUtils.lerp(currentSteering, steerAngle * steerDirection, 0.1);
+    const linvel = chassis.linvel();
+    const speed = Math.sqrt(linvel.x * linvel.x + linvel.y * linvel.y + linvel.z * linvel.z);
+
+    // Progressive Steering Rack
+    const steerTarget = movement.right; // 1, -1, or 0
+    const steerRate = 1.5; // Units per second
+    const dt = 1 / 60;
+
+    if (steerTarget !== 0) {
+        movement.steeringValue += steerTarget * steerRate * dt;
+    } else {
+        // Return to center
+        if (movement.steeringValue > 0) {
+            movement.steeringValue = Math.max(0, movement.steeringValue - steerRate * 1.5 * dt);
+        } else if (movement.steeringValue < 0) {
+            movement.steeringValue = Math.min(0, movement.steeringValue + steerRate * 1.5 * dt);
+        }
+    }
+    // Clamp steering value
+    movement.steeringValue = Math.max(-1, Math.min(1, movement.steeringValue));
+
+    // Scale max steering angle down even more aggressively
+    const baseSteerAngle = Math.PI / 4;
+    const speedFactor = Math.max(0.15, 1.0 - (speed / 60)); // Taper down to 15% authority at 60m/s
+    const dynamicSteerAngle = baseSteerAngle * speedFactor;
+
+    // Use steeringValue instead of direct movement.right
+    const steering = dynamicSteerAngle * movement.steeringValue;
+
     vehicleController.setWheelSteering(0, steering);
     vehicleController.setWheelSteering(1, steering);
+
+    // Steer-Aware Velocity Capping (Lowered to 70 m/s base)
+    // Reduce max speed further if the user is steering hard
+    const steerIntensity = Math.abs(steering) / baseSteerAngle;
+    const baseMaxSpeed = 70;
+    const finalMaxSpeed = baseMaxSpeed * (1.0 - steerIntensity * 0.4); // Drop cap by up to 40% during hard turns
+
+    if (speed > finalMaxSpeed) {
+        const factor = finalMaxSpeed / speed;
+        chassis.setLinvel({ x: linvel.x * factor, y: linvel.y * factor, z: linvel.z * factor }, true);
+    }
 
     const wheelBrake = movement.brake * brakeForce;
     vehicleController.setWheelBrake(0, wheelBrake);
@@ -426,19 +656,40 @@ function onWindowResize() {
 }
 
 function animate() {
-    if (chassis && car && proxyBox) {
+    if (!physics || !physics.world) return;
+
+    // 0. Manual Physics Step (Synchronized)
+    physics.step();
+
+    // 1. Logic & World Updates (Before physics modifications)
+    if (car) {
+        worldManager.update(car.position.z, scene, physics);
+        trafficManager.update(car.position.z, scene, physics);
+    }
+
+    // 2. Control Updates 
+    if (vehicleController && chassis && chassis.isValid()) {
+        updateCarControl();
+        vehicleController.updateVehicle(1 / 60);
+    }
+
+    // 3. Physics Visual Sync
+    if (chassis && car && proxyBox && chassis.isValid()) {
         car.position.copy(proxyBox.position);
         car.quaternion.copy(proxyBox.quaternion);
     }
 
     if (vehicleController) {
-        updateCarControl();
-        // physics.world.step() is handled internally by RapierPhysics addon at 60Hz.
-        vehicleController.updateVehicle(1 / 60);
         updateWheels();
     }
+
     if (controls && car) {
         if (viewMode === 'third') {
+            // Pinned Follow: Maintain relative offset as car moves
+            const delta = new THREE.Vector3().subVectors(car.position, lastCarPosition);
+            camera.position.add(delta);
+            lastCarPosition.copy(car.position);
+
             controls.target.copy(car.position);
             controls.update();
         } else {
