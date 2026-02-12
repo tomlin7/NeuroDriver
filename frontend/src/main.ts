@@ -11,7 +11,7 @@ let physics: any, physicsHelper: any, controls: OrbitControls;
 let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
 let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
 let viewMode: 'third' | 'first' = 'third';
-let lookYaw = 0, lookPitch = 0;
+let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
 
 init();
 
@@ -218,6 +218,7 @@ async function createCar() {
         color: 0xffffff, metalness: 0.25, roughness: 0, transmission: 1.0, transparent: true
     });
 
+    const steeringParts: THREE.Object3D[] = [];
     ferrariModel.traverse((child: any) => {
         if (child.isMesh) {
             child.castShadow = true;
@@ -227,8 +228,32 @@ async function createCar() {
             if (child.name.includes('body')) child.material = bodyMaterial;
             if (child.name.includes('rim') || child.name.includes('trim')) child.material = detailsMaterial;
             if (child.name.includes('glass')) child.material = glassMaterial;
+
+            if (child.name.startsWith('steering') && child.name !== 'steering_column') {
+                steeringParts.push(child);
+            }
         }
     });
+
+    if (steeringParts.length > 0) {
+        steeringWheel = new THREE.Group();
+        const pivotPart = ferrariModel.getObjectByName('steering_centre') || steeringParts[0];
+
+        // Match the pivot part's world transform
+        ferrariModel.updateMatrixWorld(true);
+        pivotPart.getWorldPosition(steeringWheel.position);
+        pivotPart.getWorldQuaternion(steeringWheel.quaternion);
+
+        scene.add(steeringWheel); // Move to scene to use .attach() safely
+
+        steeringParts.forEach(part => {
+            steeringWheel!.attach(part);
+        });
+
+        ferrariModel.add(steeringWheel); // Add as child of model
+        ferrariModel.worldToLocal(steeringWheel.position); // Back to local space
+        // Reset rotation for local animation (the attach() preserved the orientation)
+    }
 
     // Offset the body only within the master wrapper
     // The model's origin is at its bottom, physics center is middle.
@@ -336,6 +361,12 @@ function updateWheels() {
         wheelRotationQuat.setFromAxisAngle(axle, rotationRad);
         wheel.quaternion.multiplyQuaternions(wheelSteeringQuat, wheelRotationQuat);
     });
+
+    if (steeringWheel) {
+        const steering = vehicleController.wheelSteering(0) || 0;
+        // Reduce multiplier for a more realistic visual rotation
+        steeringWheel.rotation.y = -steering * 3;
+    }
 }
 
 function updateCarControl() {
@@ -377,7 +408,7 @@ function updateCarControl() {
     const currentSteering = vehicleController.wheelSteering(0);
     const steerDirection = movement.right;
     const steerAngle = Math.PI / 4;
-    const steering = THREE.MathUtils.lerp(currentSteering, steerAngle * steerDirection, 0.25);
+    const steering = THREE.MathUtils.lerp(currentSteering, steerAngle * steerDirection, 0.1);
     vehicleController.setWheelSteering(0, steering);
     vehicleController.setWheelSteering(1, steering);
 
@@ -412,7 +443,7 @@ function animate() {
             controls.update();
         } else {
             // First Person View 
-            const cameraOffset = new THREE.Vector3(-0.35, 0.45, 0);
+            const cameraOffset = new THREE.Vector3(-0.35, 0.50, 0.2);
             cameraOffset.applyQuaternion(car.quaternion);
             camera.position.copy(car.position).add(cameraOffset);
 
