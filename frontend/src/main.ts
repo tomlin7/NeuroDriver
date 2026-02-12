@@ -139,34 +139,74 @@ class WorldManager {
 
 const worldManager = new WorldManager();
 
+const AI_WHEEL_GEO = new THREE.CylinderGeometry(0.4, 0.4, 0.4, 16);
+AI_WHEEL_GEO.rotateZ(Math.PI * 0.5);
+const AI_WHEEL_MAT = new THREE.MeshStandardMaterial({ color: 0x333333 });
+
 class AIVehicle {
     mesh: THREE.Mesh;
     physicsBody: any;
+    vehicleController: any;
     targetSpeed: number;
     laneX: number;
     directionZ: number;
     laneIndex: number;
     isChangingLane: boolean = false;
     laneChangeCooldown: number = 0;
+    wheelMeshes: THREE.Object3D[] = [];
+    wheelRotations: number[] = [0, 0, 0, 0];
+    spinOutTimer: number = 0;
 
     constructor(zOffset: number, lane: number, scene: THREE.Scene, physics: any) {
         const lanePositions = [-6, -2, 2, 6];
         this.laneIndex = lane;
         this.laneX = lanePositions[lane];
         this.directionZ = lane < 2 ? 1 : -1;
-        this.targetSpeed = 10 + Math.random() * 15;
+        // Diverse speeds: 15 (slow truck/car) to 40 (fast executive/speeder)
+        this.targetSpeed = 15 + Math.random() * 25;
 
-        const geometry = new THREE.BoxGeometry(2, 1.2, 4);
+        // 1. Create chassis mesh
+        const chassisGeo = new THREE.BoxGeometry(2, 0.6, 4);
         const material = new THREE.MeshStandardMaterial({ color: 0xffa500 });
-        this.mesh = new THREE.Mesh(geometry, material);
+        this.mesh = new THREE.Mesh(chassisGeo, material);
         this.mesh.castShadow = true;
-
-        this.mesh.position.set(this.laneX, 0.6, zOffset);
+        this.mesh.position.set(this.laneX, 0.5, zOffset);
         scene.add(this.mesh);
 
+        // 2. Physics RigidBody
         physics.addMesh(this.mesh, 1500);
         this.physicsBody = this.mesh.userData.physics.body;
+        this.physicsBody.setAngularDamping(8.0); // Heavy damping to prevent spinning
+        this.physicsBody.setLinearDamping(0.5);
         if (this.directionZ > 0) this.mesh.rotation.y = Math.PI;
+
+        // 3. Vehicle Controller (Suspension)
+        this.vehicleController = physics.world.createVehicleController(this.physicsBody);
+
+        const wheelRadius = 0.4;
+        const suspensionRestLength = 0.3;
+        const wheelDirection = { x: 0, y: -1, z: 0 };
+        const wheelAxle = { x: -1, y: 0, z: 0 };
+
+        const wheelPositions = [
+            { x: -0.9, y: 0.0, z: -1.3 }, { x: 0.9, y: 0.0, z: -1.3 },
+            { x: -0.9, y: 0.0, z: 1.3 }, { x: 0.9, y: 0.0, z: 1.3 }
+        ];
+
+        wheelPositions.forEach((pos, index) => {
+            this.vehicleController.addWheel(pos, wheelDirection, wheelAxle, suspensionRestLength, wheelRadius);
+            this.vehicleController.setWheelSuspensionStiffness(index, 30.0);
+            this.vehicleController.setWheelFrictionSlip(index, 1000.0);
+
+            const wheelAnchor = new THREE.Object3D();
+            wheelAnchor.position.copy(pos);
+            this.mesh.add(wheelAnchor);
+            this.wheelMeshes.push(wheelAnchor);
+
+            const mesh = new THREE.Mesh(AI_WHEEL_GEO, AI_WHEEL_MAT);
+            mesh.castShadow = true;
+            wheelAnchor.add(mesh);
+        });
     }
 
     update(playerZ: number, playerPos: THREE.Vector3, playerSpeed: number, allVehicles: AIVehicle[]) {
@@ -254,42 +294,129 @@ class AIVehicle {
             }
         }
 
-        // Physics
-        const targetVelZ = this.directionZ * currentTargetSpeed;
-        const currentLinvel = this.physicsBody.linvel();
+        // Physics Control (using Vehicle Controller)
+        const curVel = this.physicsBody.linvel();
+        const curSpeed = Math.abs(curVel.z);
+        const speedDiff = currentTargetSpeed - curSpeed;
+
+        // Simple Cruise Control
+        if (speedDiff > 1) {
+            this.vehicleController.setWheelEngineForce(2, 2000);
+            this.vehicleController.setWheelEngineForce(3, 2000);
+            this.vehicleController.setWheelBrake(2, 0);
+            this.vehicleController.setWheelBrake(3, 0);
+        } else if (speedDiff < -1) {
+            this.vehicleController.setWheelEngineForce(2, 0);
+            this.vehicleController.setWheelEngineForce(3, 0);
+            this.vehicleController.setWheelBrake(2, 800);
+            this.vehicleController.setWheelBrake(3, 800);
+        } else {
+            this.vehicleController.setWheelEngineForce(2, 0);
+            this.vehicleController.setWheelEngineForce(3, 0);
+            this.vehicleController.setWheelBrake(2, 100);
+            this.vehicleController.setWheelBrake(3, 100);
+        }
+
+        // Autonomous Look-Ahead Steering (Pure Pursuit)
+        // 1. Calculate look-ahead distance (longer at higher speeds)
+        const lookAheadDist = Math.max(15, curSpeed * 0.8);
+
+        // 2. Define the target point on the lane centerline ahead of the car
+        const targetPos = new THREE.Vector3(
+            this.laneX,
+            pos.y,
+            pos.z + this.directionZ * lookAheadDist
+        );
+
+        // 3. Transform target to local space
+        const invQuaternion = this.mesh.quaternion.clone().invert();
+        const localTarget = targetPos.clone().sub(new THREE.Vector3(pos.x, pos.y, pos.z)).applyQuaternion(invQuaternion);
+
+        // 4. Calculate required steering angle using Pure Pursuit geometry
+        // curvature = 2 * localX / (dist^2)
+        const L2 = lookAheadDist * lookAheadDist;
+        const curvature = (2.0 * localTarget.x) / L2;
+
+        // Steering angle approx = curvature * wheelbase (2.6m for our car)
+        const wheelbase = 2.6;
+        let steering = curvature * wheelbase;
+
+        // 5. Speed-Aware Clamping
+        const baseSteerLimit = 0.45;
+        const dynamicSteerLimit = baseSteerLimit * Math.max(0.1, 1.0 - (curSpeed / 80));
+        steering = Math.max(-dynamicSteerLimit, Math.min(dynamicSteerLimit, steering));
+
+        // Pure Pursuit calculates local steering; no directionZ multiplier needed here
+        this.vehicleController.setWheelSteering(0, steering);
+        this.vehicleController.setWheelSteering(1, steering);
+
+        // Heading Awareness & Recovery
+        const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.mesh.quaternion);
+        const worldForward = new THREE.Vector3(0, 0, this.directionZ);
+        const headingDot = forward.dot(worldForward);
+
+        // Spin-Out Check (Pruning logic)
+        const spinThreshold = this.isChangingLane ? 0.05 : 0.4;
+
+        if (headingDot < spinThreshold) {
+            this.spinOutTimer += 1 / 60;
+            this.vehicleController.setWheelEngineForce(2, 0);
+            this.vehicleController.setWheelEngineForce(3, 0);
+            this.vehicleController.setWheelBrake(2, 1000);
+            this.vehicleController.setWheelBrake(3, 1000);
+        } else {
+            this.spinOutTimer = 0;
+        }
+
         const dx = this.laneX - pos.x;
-
-        // Smoother multiplier: 1.5 instead of 3.5
-        const lateralVel = dx * 1.5;
-
-        this.physicsBody.setLinvel({
-            x: lateralVel,
-            y: currentLinvel.y,
-            z: targetVelZ
-        }, true);
-
         if (this.isChangingLane && Math.abs(dx) < 0.2) {
             this.isChangingLane = false;
         }
 
+        // Visual Wheel Update (Suspension & Rotation)
+        const up = new THREE.Vector3(0, 1, 0);
+        const axle = new THREE.Vector3(-1, 0, 0);
+        const wheelSteeringQuat = new THREE.Quaternion();
+        const wheelRotationQuat = new THREE.Quaternion();
+        const dt = 1 / 60;
+        const rotationIncrement = -(curSpeed / 0.4) * dt;
+
+        this.wheelMeshes.forEach((wheel, index) => {
+            const rawConnection = this.vehicleController.wheelChassisConnectionPointCs(index);
+            const connection = rawConnection?.y || 0;
+            const suspension = this.vehicleController.wheelSuspensionLength(index) || 0;
+            const steeringVal = this.vehicleController.wheelSteering(index) || 0;
+
+            this.wheelRotations[index] += rotationIncrement;
+            wheel.position.y = connection - suspension;
+            wheelSteeringQuat.setFromAxisAngle(up, steeringVal);
+            wheelRotationQuat.setFromAxisAngle(axle, this.wheelRotations[index]);
+            wheel.quaternion.multiplyQuaternions(wheelSteeringQuat, wheelRotationQuat);
+        });
+
         const distZ = pos.z - playerZ;
         this.mesh.visible = distZ < 350 && distZ > -950;
         this.mesh.position.copy(pos);
+        this.mesh.quaternion.copy(this.physicsBody.rotation());
 
-        // Add visual tilt to simulate steering
-        const currentRotation = this.physicsBody.rotation();
-        const quat = new THREE.Quaternion(currentRotation.x, currentRotation.y, currentRotation.z, currentRotation.w);
-
-        if (Math.abs(lateralVel) > 0.1) {
-            const tiltAmount = Math.max(-0.25, Math.min(0.25, lateralVel * 0.08 * -this.directionZ));
-            const tiltQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), tiltAmount);
-            quat.multiply(tiltQuat);
+        // CRITICAL: Update the vehicle controller physics
+        if (this.vehicleController) {
+            this.vehicleController.updateVehicle(1 / 60);
         }
-        this.mesh.quaternion.copy(quat);
     }
 
     dispose(scene: THREE.Scene, physics: any) {
+        // 1. Remove vehicle controller FIRST
+        if (this.vehicleController) {
+            physics.world.removeVehicleController(this.vehicleController);
+            this.vehicleController = null;
+        }
+
+        // 2. Remove mesh and its rigid body through physics helper
+        physics.removeMesh(this.mesh);
         scene.remove(this.mesh);
+
+        // 3. Cleanup geometry and material
         if (this.mesh.geometry) this.mesh.geometry.dispose();
         if (this.mesh.material) {
             if (Array.isArray(this.mesh.material)) {
@@ -298,14 +425,7 @@ class AIVehicle {
                 this.mesh.material.dispose();
             }
         }
-        if (this.physicsBody) {
-            try {
-                physics.world.removeRigidBody(this.physicsBody);
-            } catch (e) {
-                console.warn("AI physics body already gone or invalid");
-            }
-            this.physicsBody = null;
-        }
+        this.physicsBody = null;
     }
 }
 
@@ -341,7 +461,10 @@ class TrafficManager {
             const v = this.vehicles[i];
             v.update(playerZ, pPos, pSpeed, this.vehicles);
             const distZ = v.mesh.position.z - playerZ;
-            if (distZ > 400 || distZ < -1000) {
+            const isSpunOut = v.spinOutTimer > 2.0;
+
+            if (distZ > 400 || distZ < -1000 || isSpunOut) {
+                if (isSpunOut) console.log("AI Spun out! Removing...");
                 v.dispose(scene, physics);
                 this.vehicles.splice(i, 1);
             }
