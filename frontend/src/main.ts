@@ -9,7 +9,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRenderer, stats: any;
 let physics: any, physicsHelper: any, controls: OrbitControls;
 let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
-let proxyBox: THREE.Mesh;
+let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
 
 init();
 
@@ -190,7 +190,7 @@ async function createCar() {
 
     // Offset the body only within the master wrapper
     // The model's origin is at its bottom, physics center is middle.
-    ferrariModel.position.y = -0.48;
+    ferrariModel.position.y = -0.52;
     car.add(ferrariModel);
     // AO Shadow Plane from User Reference
     new THREE.TextureLoader().load('models/ferrari/ferrari_ao.png', (shadow) => {
@@ -261,25 +261,37 @@ function addWheel(index: number, pos: any) {
 }
 
 function updateWheels() {
-    if (vehicleController === undefined) return;
+    if (vehicleController === undefined || !chassis) return;
     const wheelSteeringQuat = new THREE.Quaternion();
     const wheelRotationQuat = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
+    const axle = new THREE.Vector3(-1, 0, 0);
+
+    // Calculate speed based on linear velocity (forward/backward)
+    const linvel = chassis.linvel();
+    const velocity = new THREE.Vector3(linvel.x, linvel.y, linvel.z);
+
+    // Project velocity onto car's forward axis to get speed
+    const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(car.quaternion);
+    const speed = velocity.dot(forward);
+
+    const wheelRadius = 0.4;
+    const dt = 1 / 60;
+    const rotationIncrement = -(speed / wheelRadius) * dt;
 
     wheels.forEach((wheel, index) => {
-        const rawAxle = vehicleController.wheelAxleCs(index);
-        if (!rawAxle) return;
-        const wheelAxleCs = new THREE.Vector3(rawAxle.x, rawAxle.y, rawAxle.z);
-
         const rawConnection = vehicleController.wheelChassisConnectionPointCs(index);
         const connection = rawConnection?.y || 0;
         const suspension = vehicleController.wheelSuspensionLength(index) || 0;
         const steering = vehicleController.wheelSteering(index) || 0;
-        const rotationRad = vehicleController.wheelRotation(index) || 0;
+
+        // Accumulate rotation
+        wheelRotations[index] += rotationIncrement;
+        const rotationRad = wheelRotations[index];
 
         wheel.position.y = connection - suspension;
         wheelSteeringQuat.setFromAxisAngle(up, steering);
-        wheelRotationQuat.setFromAxisAngle(wheelAxleCs, rotationRad);
+        wheelRotationQuat.setFromAxisAngle(axle, rotationRad);
         wheel.quaternion.multiplyQuaternions(wheelSteeringQuat, wheelRotationQuat);
     });
 }
@@ -317,6 +329,8 @@ function updateCarControl() {
     const engineForce = accelerateForce;
     vehicleController.setWheelEngineForce(0, engineForce);
     vehicleController.setWheelEngineForce(1, engineForce);
+    vehicleController.setWheelEngineForce(2, engineForce);
+    vehicleController.setWheelEngineForce(3, engineForce);
 
     const currentSteering = vehicleController.wheelSteering(0);
     const steerDirection = movement.right;
