@@ -222,21 +222,30 @@ class TrafficManager {
     nextSpawnZ = 0;
 
     update(playerZ: number, scene: THREE.Scene, physics: any) {
-        if (Math.abs(playerZ - this.nextSpawnZ) < 50 && this.vehicles.length < 25) {
-            const lane = Math.floor(Math.random() * 4);
+        // Spawn every 40m travelled, instead of a narrow 50m window
+        if (Math.abs(playerZ - this.nextSpawnZ) > 40) {
+            this.nextSpawnZ = playerZ; // Always update trigger to prevent stall
 
-            // New Spawning Logic:
-            // Lanes 0,1 (Oncoming): Spawn far ahead (-600m)
-            // Lanes 2,3 (Forward): Spawn behind (+150m) to allow overtaking
-            const spawnOffset = lane < 2 ? -600 : 150;
-            const z = playerZ + spawnOffset;
+            if (this.vehicles.length < 40) {
+                const lane = Math.floor(Math.random() * 4);
 
-            // Anti-Overlap Check
-            const isClear = this.vehicles.every(v => Math.abs(v.mesh.position.z - z) > 35);
+                // Oncoming: Always far ahead
+                // Forward: Randomly ahead (to overtake) or behind (to be passed)
+                let spawnOffset = 0;
+                if (lane < 2) {
+                    spawnOffset = -600; // Oncoming far ahead
+                } else {
+                    spawnOffset = Math.random() < 0.5 ? -450 : 150; // Forward ahead or behind
+                }
 
-            if (isClear) {
-                this.vehicles.push(new AIVehicle(z, lane, scene, physics));
-                this.nextSpawnZ = playerZ;
+                const z = playerZ + spawnOffset;
+
+                // Anti-Overlap Check
+                const isClear = this.vehicles.every(v => Math.abs(v.mesh.position.z - z) > 35);
+
+                if (isClear) {
+                    this.vehicles.push(new AIVehicle(z, lane, scene, physics));
+                }
             }
         }
 
