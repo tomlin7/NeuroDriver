@@ -3,10 +3,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RapierPhysics } from 'three/addons/physics/RapierPhysics.js';
 import { RapierHelper } from 'three/addons/helpers/RapierHelper.js';
 import Stats from 'three/addons/libs/stats.module.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
-let camera, scene, renderer, stats;
-let physics, physicsHelper, controls;
-let car, chassis, wheels, movement, vehicleController;
+let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRenderer, stats: any;
+let physics: any, physicsHelper: any, controls: OrbitControls;
+let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
+let proxyBox: THREE.Mesh;
 
 init();
 
@@ -40,6 +43,8 @@ async function init() {
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.85;
     document.body.appendChild(renderer.domElement);
     renderer.setAnimationLoop(animate);
 
@@ -67,7 +72,7 @@ async function init() {
     scene.add(asphalt);
 
     // Lane Markings helper
-    const createLine = (w, l, x, z, color = 0xffffff) => {
+    const createLine = (w: number, l: number, x: number, z: number, color: number = 0xffffff) => {
         const geo = new THREE.PlaneGeometry(w, l);
         const mat = new THREE.MeshStandardMaterial({ color });
         const mesh = new THREE.Mesh(geo, mat);
@@ -112,8 +117,8 @@ async function init() {
         right: 0,
         brake: 0,
         reset: false,
-        accelerateForce: { value: 0, min: -30, max: 30, step: 1 },
-        brakeForce: { value: 0, min: 0, max: 1, step: 0.05 }
+        accelerateForce: { value: 0, min: -2000, max: 2000, step: 40 },
+        brakeForce: { value: 0, min: 0, max: 100, step: 5 }
     };
 
     window.addEventListener('keydown', (e) => {
@@ -141,52 +146,118 @@ async function initPhysics() {
     physicsHelper = new RapierHelper(physics.world);
     scene.add(physicsHelper);
     physics.addScene(scene);
-    createCar();
+    await createCar();
 }
 
-function createCar() {
-    const geometry = new THREE.BoxGeometry(2, 1, 4);
-    const material = new THREE.MeshStandardMaterial({ color: 0xFF0000 });
-    car = new THREE.Mesh(geometry, material);
-    car.castShadow = true;
-    scene.add(car);
-    car.position.y = 1;
+async function createCar() {
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/'); // Reliable CDN path
 
-    // addMesh registers the mesh for the internal sync loop in RapierPhysics
-    physics.addMesh(car, 10, 0.8);
-    chassis = car.userData.physics.body;
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(dracoLoader);
+
+    const gltf = await loader.loadAsync('models/ferrari/ferrari.glb');
+    const ferrariModel = gltf.scene;
+
+    // Master wrapper to sync with physics
+    car = new THREE.Group();
+    scene.add(car);
+
+    // Premium Materials from User Reference
+    const bodyMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xff0000, metalness: 1.0, roughness: 0.5, clearcoat: 1.0, clearcoatRoughness: 0.03
+    });
+
+    const detailsMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffffff, metalness: 1.0, roughness: 0.5
+    });
+
+    const glassMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff, metalness: 0.25, roughness: 0, transmission: 1.0, transparent: true
+    });
+
+    ferrariModel.traverse((child: any) => {
+        if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+
+            // Assign materials by name mapping
+            if (child.name.includes('body')) child.material = bodyMaterial;
+            if (child.name.includes('rim') || child.name.includes('trim')) child.material = detailsMaterial;
+            if (child.name.includes('glass')) child.material = glassMaterial;
+        }
+    });
+
+    // Offset the body only within the master wrapper
+    // The model's origin is at its bottom, physics center is middle.
+    ferrariModel.position.y = -0.48;
+    car.add(ferrariModel);
+    // AO Shadow Plane from User Reference
+    new THREE.TextureLoader().load('models/ferrari/ferrari_ao.png', (shadow) => {
+        const mesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.655 * 4, 1.3 * 4),
+            new THREE.MeshBasicMaterial({
+                map: shadow, blending: THREE.MultiplyBlending, toneMapped: false, transparent: true, premultipliedAlpha: true
+            })
+        );
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = 0.01;
+        mesh.renderOrder = 2;
+        ferrariModel.add(mesh); // Add to model
+    });
+
+    // Use a proxy box for physics registration
+    proxyBox = new THREE.Mesh(new THREE.BoxGeometry(2, 0.6, 4.2));
+    proxyBox.visible = false;
+    scene.add(proxyBox);
+
+    physics.addMesh(proxyBox, 1500, 0.5);
+    chassis = proxyBox.userData.physics.body;
     vehicleController = physics.world.createVehicleController(chassis);
 
     wheels = [];
-    addWheel(0, { x: -1, y: 0, z: -1.5 });
-    addWheel(1, { x: 1, y: 0, z: -1.5 });
-    addWheel(2, { x: -1, y: 0, z: 1.5 });
-    addWheel(3, { x: 1, y: 0, z: 1.5 });
+    // Ferrari wheel positions - shifted forward to match wells
+    addWheel(0, { x: -0.9, y: 0.0, z: -1.15 });
+    addWheel(1, { x: 0.9, y: 0.0, z: -1.15 });
+    addWheel(2, { x: -0.9, y: 0.0, z: 1.50 });
+    addWheel(3, { x: 0.9, y: 0.0, z: 1.50 });
 
     vehicleController.setWheelSteering(0, Math.PI / 4);
     vehicleController.setWheelSteering(1, Math.PI / 4);
 }
 
-function addWheel(index, pos) {
-    const wheelRadius = 0.3;
+function addWheel(index: number, pos: any) {
+    const wheelRadius = 0.4;
     const wheelWidth = 0.4;
-    const suspensionRestLength = 0.8;
+    const suspensionRestLength = 0.3; // Slammed sports car stance
     const wheelDirection = { x: 0, y: -1, z: 0 };
     const wheelAxle = { x: -1, y: 0, z: 0 };
 
     vehicleController.addWheel(pos, wheelDirection, wheelAxle, suspensionRestLength, wheelRadius);
-    vehicleController.setWheelSuspensionStiffness(index, 24.0);
+    vehicleController.setWheelSuspensionStiffness(index, 30.0);
     vehicleController.setWheelFrictionSlip(index, 1000.0);
     vehicleController.setWheelSteering(index, pos.z < 0);
 
-    const geometry = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 16);
-    geometry.rotateZ(Math.PI * 0.5);
-    const material = new THREE.MeshStandardMaterial({ color: 0x000000 });
-    const wheel = new THREE.Mesh(geometry, material);
-    wheel.castShadow = true;
+    // Create a hidden placeholder to track physics
+    const wheel = new THREE.Object3D();
     wheel.position.copy(pos);
     wheels.push(wheel);
     car.add(wheel);
+
+    // Try to find the actual Ferrari wheel in the scene and parent it to our proxy
+    const wheelNames = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
+    const actualWheel = car.getObjectByName(wheelNames[index]);
+    if (actualWheel) {
+        wheel.add(actualWheel);
+        actualWheel.position.set(0, 0, 0);
+    } else {
+        const geometry = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 16);
+        geometry.rotateZ(Math.PI * 0.5);
+        const material = new THREE.MeshStandardMaterial({ color: 0x000000 });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.castShadow = true;
+        wheel.add(mesh);
+    }
 }
 
 function updateWheels() {
@@ -268,6 +339,11 @@ function onWindowResize() {
 }
 
 function animate() {
+    if (chassis && car && proxyBox) {
+        car.position.copy(proxyBox.position);
+        car.quaternion.copy(proxyBox.quaternion);
+    }
+
     if (vehicleController) {
         updateCarControl();
         // physics.world.step() is handled internally by RapierPhysics addon at 60Hz.
