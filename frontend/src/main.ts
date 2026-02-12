@@ -55,6 +55,44 @@ async function init() {
     ground.userData.physics = { mass: 0 };
     scene.add(ground);
 
+    // Road Surfacing (Asphalt)
+    const roadWidth = 24;
+    const roadLength = 100;
+    const asphaltGeo = new THREE.PlaneGeometry(roadWidth, roadLength);
+    const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a }); // Dark asphalt
+    const asphalt = new THREE.Mesh(asphaltGeo, asphaltMat);
+    asphalt.rotation.x = -Math.PI / 2;
+    asphalt.position.y = 0.01; // Slightly above ground to prevent Z-fighting
+    asphalt.receiveShadow = true;
+    scene.add(asphalt);
+
+    // Lane Markings helper
+    const createLine = (w, l, x, z, color = 0xffffff) => {
+        const geo = new THREE.PlaneGeometry(w, l);
+        const mat = new THREE.MeshStandardMaterial({ color });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.set(x, 0.02, z);
+        scene.add(mesh);
+    };
+
+    // Dashed Marking Loop
+    for (let i = -50; i < 50; i += 10) {
+        createLine(0.2, 5, 0, i + 5);      // Center Line
+        createLine(0.1, 4, -4, i + 5, 0x888888); // Left lane separator
+        createLine(0.1, 4, 4, i + 5, 0x888888);  // Right lane separator
+    }
+
+    // Side Solid Lines (Demarcating 4 lanes of 4m each = 16m total)
+    // Road is 24m wide, so 12m each side. 
+    // Lanes end at +/- 8m. Shoulders are from 8m to 12m.
+    createLine(0.3, roadLength, -8, 0); // Outer Left marker
+    createLine(0.3, roadLength, 8, 0);  // Outer Right marker
+
+    // Edge markings (Road Boundaries)
+    createLine(0.4, roadLength, -roadWidth / 2 + 0.1, 0, 0x444444); // Far Left Edge
+    createLine(0.4, roadLength, roadWidth / 2 - 0.1, 0, 0x444444);  // Far Right Edge
+
     new THREE.TextureLoader().load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/grid.png', function (texture) {
         texture.wrapS = THREE.RepeatWrapping;
         texture.wrapT = THREE.RepeatWrapping;
