@@ -477,12 +477,16 @@ async function createCar() {
 
     // Use a proxy box for physics registration
     proxyBox = new THREE.Mesh(new THREE.BoxGeometry(2, 0.6, 4.2));
+    proxyBox.position.set(10, 0.5, 0); // Start on the right shoulder (sideway)
     proxyBox.visible = false;
     scene.add(proxyBox);
 
     physics.addMesh(proxyBox, 1500, 0.5);
     chassis = proxyBox.userData.physics.body;
     vehicleController = physics.world.createVehicleController(chassis);
+
+    // Sync camera state with spawn position to prevent jump
+    lastCarPosition.set(10, 0.5, 0);
 
     wheels = [];
     // Ferrari wheel positions - shifted forward to match wells
@@ -574,7 +578,8 @@ function updateWheels() {
 function updateCarControl() {
     if (!chassis || !chassis.isValid()) return;
     if (movement.reset) {
-        chassis.setTranslation({ x: 0, y: 1, z: 0 }, true);
+        // Reset to shoulder position (parking sideway)
+        chassis.setTranslation({ x: 10, y: 1, z: 0 }, true);
         chassis.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
         chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
         chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
