@@ -7,6 +7,8 @@ export class HUDManager {
     private modal: HTMLElement | null;
     private toggleBtn: HTMLElement | null;
     private closeBtn: HTMLElement | null;
+    private indicatorLeft: HTMLElement | null;
+    private indicatorRight: HTMLElement | null;
     private gears: string[] = ['P', 'R', 'N', 'D'];
 
     constructor() {
@@ -18,6 +20,8 @@ export class HUDManager {
         this.modal = document.getElementById('controls-modal');
         this.toggleBtn = document.getElementById('controls-toggle');
         this.closeBtn = document.querySelector('.close-modal');
+        this.indicatorLeft = document.getElementById('indicator-left');
+        this.indicatorRight = document.getElementById('indicator-right');
 
         this.init();
     }
@@ -138,6 +142,17 @@ export class HUDManager {
             } else {
                 this.autopilotIndicator.classList.remove('active');
             }
+        }
+    }
+
+    public updateIndicators(state: { left: boolean, right: boolean }): void {
+        if (this.indicatorLeft) {
+            if (state.left) this.indicatorLeft.classList.add('active');
+            else this.indicatorLeft.classList.remove('active');
+        }
+        if (this.indicatorRight) {
+            if (state.right) this.indicatorRight.classList.add('active');
+            else this.indicatorRight.classList.remove('active');
         }
     }
 }

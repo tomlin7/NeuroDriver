@@ -18,6 +18,10 @@ let viewMode: 'third' | 'first' = 'third';
 let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
 let lastCarPosition = new THREE.Vector3();
 let hud: HUDManager;
+let indicators = { left: false, right: false, hazards: false };
+let indicatorTimer = 0;
+let indicatorFlash = false;
+let indicatorMeshes: THREE.Mesh[] = [];
 
 
 // Infinite World & Traffic State
@@ -437,6 +441,17 @@ async function init() {
                 controls.enabled = false;
             }
         }
+        if (e.key === 'q') {
+            indicators.left = !indicators.left;
+            if (indicators.left) indicators.right = false;
+        }
+        if (e.key === 'e') {
+            indicators.right = !indicators.right;
+            if (indicators.right) indicators.left = false;
+        }
+        if (e.key === 'h') {
+            indicators.hazards = !indicators.hazards;
+        }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -521,6 +536,25 @@ async function createCar() {
         mesh.position.y = 0.01;
         mesh.renderOrder = 2;
         ferrariModel.add(mesh);
+    });
+
+    // Indicators
+    const indicatorGeo = new THREE.SphereGeometry(0.05, 8, 8);
+    const indicatorMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0xffaa00, emissiveIntensity: 0 });
+
+    const positions = [
+        { x: -0.69, y: 0.6, z: -1.83 }, // Front Left
+        { x: 0.69, y: 0.6, z: -1.83 },  // Front Right
+        { x: -0.77, y: 0.88, z: 2.03 },  // Rear Left
+        { x: 0.77, y: 0.88, z: 2.03 }    // Rear Right
+    ];
+
+    indicatorMeshes = positions.map(pos => {
+        const m = new THREE.Mesh(indicatorGeo, indicatorMat.clone());
+        m.position.set(pos.x, pos.y, pos.z);
+        m.visible = false;
+        ferrariModel.add(m);
+        return m;
     });
 
     proxyBox = new THREE.Mesh(new THREE.BoxGeometry(2, 0.6, 4.2));
@@ -681,6 +715,35 @@ function onWindowResize() {
 function animate() {
     if (!physics || !physics.world) return;
     physics.step();
+
+    // Indicator logic
+    indicatorTimer += 1 / 60;
+    if (indicatorTimer > 0.4) {
+        indicatorTimer = 0;
+        indicatorFlash = !indicatorFlash;
+    }
+
+    if (hud) {
+        hud.updateIndicators({
+            left: (indicators.left || indicators.hazards) && indicatorFlash,
+            right: (indicators.right || indicators.hazards) && indicatorFlash
+        });
+    }
+
+    if (indicatorMeshes.length === 4) {
+        const leftActive = (indicators.left || indicators.hazards) && indicatorFlash;
+        const rightActive = (indicators.right || indicators.hazards) && indicatorFlash;
+
+        // indicatorMeshes indices: 0:FL, 1:FR, 2:RL, 3:RR
+        [0, 2].forEach(i => {
+            (indicatorMeshes[i].material as THREE.MeshStandardMaterial).emissiveIntensity = leftActive ? 10 : 0;
+            indicatorMeshes[i].visible = leftActive;
+        });
+        [1, 3].forEach(i => {
+            (indicatorMeshes[i].material as THREE.MeshStandardMaterial).emissiveIntensity = rightActive ? 10 : 0;
+            indicatorMeshes[i].visible = rightActive;
+        });
+    }
 
     if (car) {
         worldManager.update(car.position.z, scene, physics);
