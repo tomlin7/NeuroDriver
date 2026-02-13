@@ -5,6 +5,10 @@ import { RapierHelper } from 'three/addons/helpers/RapierHelper.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { HUDManager } from './hud';
 
 
@@ -18,6 +22,8 @@ let viewMode: 'third' | 'first' = 'third';
 let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
 let lastCarPosition = new THREE.Vector3();
 let hud: HUDManager;
+let composer: EffectComposer;
+let aiCarSource: THREE.Group | null = null;
 
 
 // Infinite World & Traffic State
@@ -146,7 +152,8 @@ class WorldManager {
 const worldManager = new WorldManager();
 
 class AIVehicle {
-    mesh: THREE.Mesh;
+    mesh: THREE.Group;
+    proxyMesh: THREE.Mesh;
     physicsBody: any;
     targetSpeed: number;
     laneX: number;
@@ -162,17 +169,46 @@ class AIVehicle {
         this.directionZ = lane < 2 ? 1 : -1;
         this.targetSpeed = 10 + Math.random() * 15;
 
-        const geometry = new THREE.BoxGeometry(2, 1.2, 4);
-        const material = new THREE.MeshStandardMaterial({ color: 0xffa500 });
-        this.mesh = new THREE.Mesh(geometry, material);
-        this.mesh.castShadow = true;
+        if (aiCarSource) {
+            this.mesh = aiCarSource.clone();
+        } else {
+            // Fallback to box if model not loaded yet
+            const geometry = new THREE.BoxGeometry(2, 1.2, 4);
+            const material = new THREE.MeshStandardMaterial({ color: 0xffa500 });
+            this.mesh = new THREE.Mesh(geometry, material) as any;
+        }
+
+        this.mesh.traverse((child: any) => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+                if (child.material) {
+                    child.material = child.material.clone();
+                    if (scene.environment) (child.material as any).envMap = scene.environment;
+                }
+            }
+        });
+
+        // Physics Proxy
+        this.proxyMesh = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 4));
+        this.proxyMesh.visible = false;
+        this.proxyMesh.position.set(this.laneX, 0.6, zOffset);
+        scene.add(this.proxyMesh);
 
         this.mesh.position.set(this.laneX, 0.6, zOffset);
         scene.add(this.mesh);
 
-        physics.addMesh(this.mesh, 1500);
-        this.physicsBody = this.mesh.userData.physics.body;
-        if (this.directionZ > 0) this.mesh.rotation.y = Math.PI;
+        physics.addMesh(this.proxyMesh, 1500);
+        this.physicsBody = this.proxyMesh.userData.physics.body;
+
+        // Face the correct direction: directionZ > 0 (forward) needs Math.PI flip
+        if (this.directionZ > 0) {
+            this.mesh.rotation.y = Math.PI;
+            this.proxyMesh.rotation.y = Math.PI;
+        } else {
+            this.mesh.rotation.y = 0;
+            this.proxyMesh.rotation.y = 0;
+        }
     }
 
     update(playerZ: number, playerPos: THREE.Vector3, playerSpeed: number, allVehicles: AIVehicle[]) {
@@ -279,8 +315,9 @@ class AIVehicle {
         }
 
         const distZ = pos.z - playerZ;
-        this.mesh.visible = distZ < 350 && distZ > -950;
-        this.mesh.position.copy(pos);
+        this.mesh.visible = Math.abs(distZ) < 800;
+        this.mesh.position.set(pos.x, pos.y - 0.5, pos.z); // Slightly lower so wheels touch road
+        this.mesh.updateMatrixWorld();
 
         // Add visual tilt to simulate steering
         const currentRotation = this.physicsBody.rotation();
@@ -296,14 +333,21 @@ class AIVehicle {
 
     dispose(scene: THREE.Scene, physics: any) {
         scene.remove(this.mesh);
-        if (this.mesh.geometry) this.mesh.geometry.dispose();
-        if (this.mesh.material) {
-            if (Array.isArray(this.mesh.material)) {
-                this.mesh.material.forEach(m => m.dispose());
-            } else {
-                this.mesh.material.dispose();
+        scene.remove(this.proxyMesh);
+        if (this.proxyMesh.geometry) this.proxyMesh.geometry.dispose();
+
+        this.mesh.traverse((child: any) => {
+            if (child.isMesh) {
+                if (child.geometry) child.geometry.dispose();
+                if (child.material) {
+                    if (Array.isArray(child.material)) {
+                        child.material.forEach((m: any) => m.dispose());
+                    } else {
+                        child.material.dispose();
+                    }
+                }
             }
-        }
+        });
         if (this.physicsBody) {
             try {
                 physics.world.removeRigidBody(this.physicsBody);
@@ -369,7 +413,7 @@ async function init() {
     const ambient = new THREE.HemisphereLight(0x555555, 0xFFFFFF, 1.0);
     scene.add(ambient);
 
-    sunLight = new THREE.DirectionalLight(0xffffff, 4);
+    sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
     sunLight.position.set(0, 12.5, 12.5);
     sunLight.castShadow = true;
     sunLight.shadow.radius = 3;
@@ -400,6 +444,26 @@ async function init() {
 
     stats = new Stats();
     document.body.appendChild(stats.dom);
+
+    // Post Processing
+    const renderScene = new RenderPass(scene, camera);
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.1, 0.1, 0.9);
+    bloomPass.threshold = 0.95; // Only brightest spots
+    bloomPass.strength = 0.05;  // Extremely subtle
+    bloomPass.radius = 0.1;
+
+    composer = new EffectComposer(renderer);
+    composer.addPass(renderScene);
+    composer.addPass(bloomPass);
+
+    // HDR Environment
+    new RGBELoader()
+        .setPath('https://threejs.org/examples/textures/equirectangular/')
+        .load('venice_sunset_1k.hdr', function (texture) {
+            texture.mapping = THREE.EquirectangularReflectionMapping;
+            scene.background = texture;
+            scene.environment = texture;
+        });
 
     await initPhysics();
     onWindowResize();
@@ -446,7 +510,10 @@ async function init() {
         if (e.key === ' ') movement.brake = 0;
     });
 
-    window.addEventListener('resize', onWindowResize, false);
+    window.addEventListener('resize', () => {
+        onWindowResize();
+        composer.setSize(window.innerWidth, window.innerHeight);
+    }, false);
 
     window.addEventListener('mousemove', (e) => {
         if (viewMode === 'first') {
@@ -471,6 +538,22 @@ async function initPhysics() {
     physics = await RapierPhysics();
     physicsHelper = new RapierHelper(physics.world);
     scene.add(physicsHelper);
+
+    // Load AI car ahead of time
+    const loader = new GLTFLoader();
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    loader.setDRACOLoader(dracoLoader);
+
+    try {
+        const gltf = await loader.loadAsync('models/1965_austin_mini_cooper_s.glb');
+        aiCarSource = gltf.scene;
+        aiCarSource.scale.set(100.0, 100.0, 100.0); // Slightly more scaling (from 80 to 100)
+        console.log("AI Mini loaded successfully with 100x scale");
+    } catch (e) {
+        console.error("Failed to load AI car model", e);
+    }
+
     await createCar();
 }
 
@@ -485,9 +568,17 @@ async function createCar() {
     car = new THREE.Group();
     scene.add(car);
 
-    const bodyMaterial = new THREE.MeshPhysicalMaterial({ color: 0xff0000, metalness: 1.0, roughness: 0.5, clearcoat: 1.0, clearcoatRoughness: 0.03 });
-    const detailsMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1.0, roughness: 0.5 });
-    const glassMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0, transmission: 1.0, transparent: true });
+    const bodyMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xff0000,
+        metalness: 1.0,
+        roughness: 0.02,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        sheen: 0.5,
+        sheenRoughness: 0.2
+    });
+    const detailsMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1.0, roughness: 0.1 });
+    const glassMaterial = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0, transmission: 1.0, transparent: true, thickness: 0.5 });
 
     const steeringParts: THREE.Object3D[] = [];
     ferrariModel.traverse((child: any) => {
@@ -732,6 +823,6 @@ function animate() {
     }
 
     if (physicsHelper) physicsHelper.update();
-    renderer.render(scene, camera);
+    composer.render();
     stats.update();
 }
