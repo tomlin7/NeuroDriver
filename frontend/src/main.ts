@@ -815,6 +815,25 @@ function animate() {
             left: (indicators.left || indicators.hazards) && indicatorFlash,
             right: (indicators.right || indicators.hazards) && indicatorFlash
         });
+
+        // Wrong Way Detection
+        if (car && chassis) {
+            const pos = car.position;
+            const linvel = chassis.linvel();
+            const threshold = 5.0; // Minimal speed to trigger
+
+            let isWrongWay = false;
+            // Left side (Traffic moves +Z): Wrong if moving -Z
+            if (pos.x < 0 && linvel.z < -threshold) {
+                isWrongWay = true;
+            }
+            // Right side (Traffic moves -Z): Wrong if moving +Z
+            else if (pos.x > 0 && linvel.z > threshold) {
+                isWrongWay = true;
+            }
+
+            hud.updateWrongWay(isWrongWay);
+        }
     }
 
     if (indicatorMeshes.length === 4) {

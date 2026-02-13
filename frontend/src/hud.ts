@@ -9,6 +9,7 @@ export class HUDManager {
     private closeBtn: HTMLElement | null;
     private indicatorLeft: HTMLElement | null;
     private indicatorRight: HTMLElement | null;
+    private wrongWayAlert: HTMLElement | null;
     private gears: string[] = ['P', 'R', 'N', 'D'];
 
     constructor() {
@@ -22,6 +23,7 @@ export class HUDManager {
         this.closeBtn = document.querySelector('.close-modal');
         this.indicatorLeft = document.getElementById('indicator-left');
         this.indicatorRight = document.getElementById('indicator-right');
+        this.wrongWayAlert = document.getElementById('wrong-way-alert');
 
         this.init();
     }
@@ -153,6 +155,13 @@ export class HUDManager {
         if (this.indicatorRight) {
             if (state.right) this.indicatorRight.classList.add('active');
             else this.indicatorRight.classList.remove('active');
+        }
+    }
+
+    public updateWrongWay(active: boolean): void {
+        if (this.wrongWayAlert) {
+            if (active) this.wrongWayAlert.classList.remove('hidden');
+            else this.wrongWayAlert.classList.add('hidden');
         }
     }
 }

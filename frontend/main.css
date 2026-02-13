@@ -87,6 +87,48 @@ body {
     filter: drop-shadow(0 0 8px var(--fg-accent));
 }
 
+#wrong-way-alert {
+    position: absolute;
+    top: 100px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #ff2222;
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 5px;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    text-shadow: 0 0 20px rgba(255, 34, 34, 0.8), 0 0 40px rgba(255, 34, 34, 0.4);
+    animation: alert-urgent-blink 0.4s ease-in-out infinite alternate;
+    pointer-events: none;
+    z-index: 1000;
+    text-transform: uppercase;
+    font-family: 'Inter', sans-serif;
+}
+
+#wrong-way-alert .icon {
+    width: 32px;
+    height: 32px;
+    filter: drop-shadow(0 0 10px #ff2222);
+}
+
+#wrong-way-alert.hidden {
+    display: none;
+}
+
+@keyframes alert-urgent-blink {
+    from {
+        opacity: 1;
+        transform: translateX(-50%) scale(1);
+    }
+
+    to {
+        opacity: 0.3;
+        transform: translateX(-50%) scale(0.98);
+    }
+}
+
 #minimap-container {
     width: 180px;
     height: 180px;
