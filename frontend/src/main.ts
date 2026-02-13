@@ -163,6 +163,8 @@ class AIVehicle {
     laneIndex: number;
     isChangingLane: boolean = false;
     laneChangeCooldown: number = 0;
+    indicatorLeftMeshes: THREE.Mesh[] = [];
+    indicatorRightMeshes: THREE.Mesh[] = [];
 
     constructor(zOffset: number, lane: number, scene: THREE.Scene, physics: any) {
         const lanePositions = [-6, -2, 2, 6];
@@ -182,6 +184,26 @@ class AIVehicle {
         physics.addMesh(this.mesh, 1500);
         this.physicsBody = this.mesh.userData.physics.body;
         if (this.directionZ > 0) this.mesh.rotation.y = Math.PI;
+
+        // Add indicators to AI vehicle
+        const indicatorGeo = new THREE.SphereGeometry(0.08, 8, 8);
+        const indicatorMat = new THREE.MeshStandardMaterial({ color: 0xffaa00, emissive: 0xffaa00, emissiveIntensity: 0 });
+
+        const positions = [
+            { x: -1.05, y: 0.2, z: -1.9, side: 'left' },
+            { x: 1.05, y: 0.2, z: -1.9, side: 'right' },
+            { x: -1.05, y: 0.2, z: 1.9, side: 'left' },
+            { x: 1.05, y: 0.2, z: 1.9, side: 'right' }
+        ];
+
+        positions.forEach(pos => {
+            const m = new THREE.Mesh(indicatorGeo, indicatorMat.clone());
+            m.position.set(pos.x, pos.y, pos.z);
+            m.visible = false;
+            this.mesh.add(m);
+            if (pos.side === 'left') this.indicatorLeftMeshes.push(m);
+            else this.indicatorRightMeshes.push(m);
+        });
     }
 
     update(playerZ: number, playerPos: THREE.Vector3, playerSpeed: number, allVehicles: AIVehicle[]) {
@@ -296,11 +318,36 @@ class AIVehicle {
         const quat = new THREE.Quaternion(currentRotation.x, currentRotation.y, currentRotation.z, currentRotation.w);
 
         if (Math.abs(lateralVel) > 0.1) {
-            const tiltAmount = Math.max(-0.25, Math.min(0.25, lateralVel * 0.08 * -this.directionZ));
+            const tiltAmount = Math.max(-0.25, Math.min(0.25, lateralVel * 0.08 * this.directionZ));
             const tiltQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), tiltAmount);
             quat.multiply(tiltQuat);
         }
         this.mesh.quaternion.copy(quat);
+
+        // Update AI Indicators
+        if (indicatorFlash) {
+            const dx = this.laneX - pos.x;
+            // Indicators: moving to +X is Right for forward traffic (-Z) and Left for reverse traffic (+Z).
+            // But wait, the previous logic was: turningLeft = directionZ > 0 ? dx > 0.1 : dx < -0.1
+            // Let's swap them as requested by user's observation.
+            const turningRight = this.directionZ > 0 ? dx > 0.1 : dx < -0.1;
+            const turningLeft = this.directionZ > 0 ? dx < -0.1 : dx > 0.1;
+
+            const leftActive = this.isChangingLane && turningLeft;
+            const rightActive = this.isChangingLane && turningRight;
+
+            this.indicatorLeftMeshes.forEach(m => {
+                m.visible = leftActive;
+                (m.material as THREE.MeshStandardMaterial).emissiveIntensity = leftActive ? 10 : 0;
+            });
+            this.indicatorRightMeshes.forEach(m => {
+                m.visible = rightActive;
+                (m.material as THREE.MeshStandardMaterial).emissiveIntensity = rightActive ? 10 : 0;
+            });
+        } else {
+            this.indicatorLeftMeshes.forEach(m => m.visible = false);
+            this.indicatorRightMeshes.forEach(m => m.visible = false);
+        }
     }
 
     dispose(scene: THREE.Scene, physics: any) {
@@ -308,11 +355,14 @@ class AIVehicle {
         if (this.mesh.geometry) this.mesh.geometry.dispose();
         if (this.mesh.material) {
             if (Array.isArray(this.mesh.material)) {
-                this.mesh.material.forEach(m => m.dispose());
+                this.mesh.material.forEach(m => (m as any).dispose());
             } else {
-                this.mesh.material.dispose();
+                (this.mesh.material as any).dispose();
             }
         }
+        this.indicatorLeftMeshes.forEach(m => (m.material as THREE.Material).dispose());
+        this.indicatorRightMeshes.forEach(m => (m.material as THREE.Material).dispose());
+
         if (this.physicsBody) {
             try {
                 physics.world.removeRigidBody(this.physicsBody);
