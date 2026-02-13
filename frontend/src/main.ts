@@ -9,6 +9,8 @@ import { HUDManager } from './hud';
 
 
 let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRenderer, stats: any;
+let sunLight: THREE.DirectionalLight;
+
 let physics: any, physicsHelper: any, controls: OrbitControls;
 let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
 let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
@@ -367,21 +369,21 @@ async function init() {
     const ambient = new THREE.HemisphereLight(0x555555, 0xFFFFFF, 1.0);
     scene.add(ambient);
 
-    const light = new THREE.DirectionalLight(0xffffff, 4);
-    light.position.set(0, 12.5, 12.5);
-    light.castShadow = true;
-    light.shadow.radius = 3;
-    light.shadow.mapSize.width = 2048;
-    light.shadow.mapSize.height = 2048;
+    sunLight = new THREE.DirectionalLight(0xffffff, 4);
+    sunLight.position.set(0, 12.5, 12.5);
+    sunLight.castShadow = true;
+    sunLight.shadow.radius = 3;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
 
     const size = 40;
-    light.shadow.camera.left = -size;
-    light.shadow.camera.bottom = -size;
-    light.shadow.camera.right = size;
-    light.shadow.camera.top = size;
-    light.shadow.camera.near = 1;
-    light.shadow.camera.far = 50;
-    scene.add(light);
+    sunLight.shadow.camera.left = -size;
+    sunLight.shadow.camera.bottom = -size;
+    sunLight.shadow.camera.right = size;
+    sunLight.shadow.camera.top = size;
+    sunLight.shadow.camera.near = 1;
+    sunLight.shadow.camera.far = 50;
+    scene.add(sunLight);
 
     renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(window.devicePixelRatio);
@@ -721,6 +723,12 @@ function animate() {
         // Simple gear logic: if we are pressing 's' and moving backwards, show R
         const isReverse = movement.forward > 0 && linvel.z > 0.1;
         hud.updateGear(isReverse ? 'R' : 'D');
+    }
+
+    if (car && sunLight) {
+        sunLight.position.set(car.position.x + 0, car.position.y + 12.5, car.position.z + 12.5);
+        sunLight.target.position.set(car.position.x, car.position.y, car.position.z);
+        sunLight.target.updateMatrixWorld();
     }
 
     if (physicsHelper) physicsHelper.update();
