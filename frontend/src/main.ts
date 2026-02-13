@@ -5,6 +5,8 @@ import { RapierHelper } from 'three/addons/helpers/RapierHelper.js';
 import Stats from 'three/addons/libs/stats.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { HUDManager } from './hud';
+
 
 let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRenderer, stats: any;
 let physics: any, physicsHelper: any, controls: OrbitControls;
@@ -13,6 +15,8 @@ let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
 let viewMode: 'third' | 'first' = 'third';
 let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
 let lastCarPosition = new THREE.Vector3();
+let hud: HUDManager;
+
 
 // Infinite World & Traffic State
 class WorldChunk {
@@ -417,11 +421,7 @@ async function init() {
         if (e.key === ' ') movement.brake = 1;
         if (e.key === 'v') {
             viewMode = viewMode === 'third' ? 'first' : 'third';
-            const statusEl = document.getElementById('view-status');
-            if (statusEl) {
-                statusEl.innerText = viewMode === 'third' ? 'View: Third Person' : 'View: First Person';
-                statusEl.style.color = viewMode === 'third' ? '#ff0000' : '#00ff00';
-            }
+            hud.updateViewMode(viewMode);
 
             if (viewMode === 'third') {
                 controls.enabled = true;
@@ -461,6 +461,8 @@ async function init() {
             renderer.domElement.requestPointerLock();
         }
     });
+
+    hud = new HUDManager();
 }
 
 async function initPhysics() {
@@ -524,7 +526,7 @@ async function createCar() {
     proxyBox.visible = false;
     scene.add(proxyBox);
 
-    physics.addMesh(proxyBox, 1500, 0.5);
+    physics.addMesh(proxyBox, 1500, 0.5, 0.1, 0.5); // Add slight linear damping
     chassis = proxyBox.userData.physics.body;
     vehicleController = physics.world.createVehicleController(chassis);
     lastCarPosition.set(10, 0.5, 0);
@@ -631,6 +633,12 @@ function updateCarControl() {
     const linvel = chassis.linvel();
     const speed = Math.sqrt(linvel.x * linvel.x + linvel.y * linvel.y + linvel.z * linvel.z);
 
+    // Auto-braking (Engine Braking)
+    let autoBrake = 0;
+    if (movement.forward === 0 && movement.brake === 0 && speed > 0.1) {
+        autoBrake = 5; // Small constant braking force
+    }
+
     const steerTarget = movement.right;
     const steerRate = 1.5;
     const dt = 1 / 60;
@@ -658,7 +666,7 @@ function updateCarControl() {
         chassis.setLinvel({ x: linvel.x * factor, y: linvel.y * factor, z: linvel.z * factor }, true);
     }
 
-    const wheelBrake = movement.brake * brakeForce;
+    const wheelBrake = (movement.brake * brakeForce) + autoBrake;
     for (let i = 0; i < 4; i++) vehicleController.setWheelBrake(i, wheelBrake);
 }
 
@@ -705,6 +713,16 @@ function animate() {
             camera.quaternion.copy(carQuat).multiply(yawQuat).multiply(pitchQuat);
         }
     }
+    if (chassis && chassis.isValid()) {
+        const linvel = chassis.linvel();
+        const speed = Math.sqrt(linvel.x * linvel.x + linvel.z * linvel.z);
+        hud.updateSpeed(speed);
+
+        // Simple gear logic: if we are pressing 's' and moving backwards, show R
+        const isReverse = movement.forward > 0 && linvel.z > 0.1;
+        hud.updateGear(isReverse ? 'R' : 'D');
+    }
+
     if (physicsHelper) physicsHelper.update();
     renderer.render(scene, camera);
     stats.update();

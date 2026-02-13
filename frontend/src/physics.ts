@@ -59,7 +59,7 @@ async function RapierPhysics() {
 
     const clock = new THREE.Clock();
 
-    function addMesh(mesh: THREE.Mesh, mass = 0, restitution = 0) {
+    function addMesh(mesh: THREE.Mesh, mass = 0, restitution = 0, linearDamping = 0.5, angularDamping = 0.5) {
         const shape = getShape(mesh.geometry);
         if (shape === null) return;
 
@@ -69,6 +69,8 @@ async function RapierPhysics() {
         const desc = mass > 0 ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.fixed();
         desc.setTranslation(mesh.position.x, mesh.position.y, mesh.position.z);
         desc.setRotation(mesh.quaternion);
+        desc.setLinearDamping(linearDamping);
+        desc.setAngularDamping(angularDamping);
 
         const body = world.createRigidBody(desc);
         const collider = world.createCollider(shape, body);

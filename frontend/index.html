@@ -6,6 +6,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <link type="text/css" rel="stylesheet" href="main.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;800&family=Orbitron:wght@700&display=swap"
+    rel="stylesheet">
   <style>
     body {
       color: #333;
@@ -15,11 +17,76 @@
 
 <body>
 
-  <div id="info">
-    <p>WASD or Arrow keys to move</p>
-    <p>Space to brake</p>
-    <p>R to reset | V to toggle View</p>
-    <div id="view-status" style="font-weight: bold; color: #ff0000; margin-top: 5px;">View: Third Person</div>
+  <div id="hud-overlay">
+    <!-- Top Center: Status Indicators -->
+    <div id="top-center">
+      <div id="autopilot-indicator">
+        <svg class="icon" viewBox="0 0 24 24">
+          <path fill="currentColor" d="M12,2L4.5,20.29L5.21,21L12,18L18.79,21L19.5,20.29L12,2Z" />
+        </svg>
+        <span id="autopilot-label">AUTOPILOT</span>
+      </div>
+
+      <div id="view-indicator">
+        <svg class="icon" viewBox="0 0 24 24">
+          <path fill="currentColor"
+            d="M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z" />
+        </svg>
+        <span id="view-label">THIRD PERSON</span>
+      </div>
+    </div>
+
+    <!-- Top Right: Controls Toggle -->
+    <div id="top-right">
+      <button id="controls-toggle">CONTROLS</button>
+    </div>
+
+    <!-- Bottom Left: Gear Selector (Vertical Blocks) -->
+    <div id="bottom-left">
+      <div id="gear-selector">
+        <div id="gear-P">P</div>
+        <div id="gear-R">R</div>
+        <div id="gear-N">N</div>
+        <div id="gear-D" class="active">D</div>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Speedometer Gauge -->
+    <div id="bottom-right">
+      <div id="gauge-container">
+        <svg id="speed-gauge" viewBox="0 0 200 200">
+          <circle cx="100" cy="100" r="90" fill="rgba(0,0,0,0.6)" stroke="rgba(255,255,255,0.1)" stroke-width="2" />
+          <g id="gauge-ticks"></g>
+          <rect x="65" y="125" width="70" height="30" rx="4" fill="rgba(255,255,255,0.05)" />
+          <line id="speed-needle" x1="100" y1="100" x2="100" y2="25" stroke="#e82127" stroke-width="3"
+            transform-origin="100 100" />
+          <circle cx="100" cy="100" r="5" fill="#e82127" />
+          <text x="100" y="120" text-anchor="middle" fill="#888" font-size="8" font-weight="700">MPH</text>
+        </svg>
+        <div id="speed-lcd">
+          <span id="speed-value">0</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls Modal -->
+  <div id="controls-modal" class="modal">
+    <div class="modal-content">
+      <span class="close-modal">&times;</span>
+      <h2>SIMULATION CONTROLS</h2>
+      <div class="controls-grid">
+        <div class="control-item"><span>W / UP</span><span>ACCELERATE</span></div>
+        <div class="control-item"><span>S / DOWN</span><span>REVERSE</span></div>
+        <div class="control-item"><span>A / LEFT</span><span>STEER LEFT</span></div>
+        <div class="control-item"><span>D / RIGHT</span><span>STEER RIGHT</span></div>
+        <div class="control-item"><span>SPACE</span><span>BRAKE</span></div>
+        <div class="control-item"><span>R</span><span>RESET CAR</span></div>
+        <div class="control-item"><span>V</span><span>TOGGLE VIEW</span></div>
+        <div class="control-item"><span>MOUSE CLICK N DRAG</span><span>LOOK AROUND</span></div>
+        <div class="control-item"><span>MOUSE SCROLL</span><span>ZOOM IN/OUT</span></div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="/src/main.ts"></script>
