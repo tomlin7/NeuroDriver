@@ -14,10 +14,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRenderer, stats: any;
 let composer: EffectComposer;
+let minimapCamera: THREE.OrthographicCamera, minimapRenderer: THREE.WebGLRenderer;
 let sunLight: THREE.DirectionalLight;
 
 let physics: any, physicsHelper: any, controls: OrbitControls;
 let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
+let ferrariModel: THREE.Group;
 let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
 let viewMode: 'third' | 'first' = 'third';
 let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
@@ -165,6 +167,7 @@ class AIVehicle {
     laneChangeCooldown: number = 0;
     indicatorLeftMeshes: THREE.Mesh[] = [];
     indicatorRightMeshes: THREE.Mesh[] = [];
+    currentTilt: number = 0;
 
     constructor(zOffset: number, lane: number, scene: THREE.Scene, physics: any) {
         const lanePositions = [-6, -2, 2, 6];
@@ -296,8 +299,9 @@ class AIVehicle {
         const currentLinvel = this.physicsBody.linvel();
         const dx = this.laneX - pos.x;
 
-        // Smoother multiplier: 1.5 instead of 3.5
-        const lateralVel = dx * 1.5;
+        // Much slower lateral movement for "realism": 0.6 instead of 1.5
+        const lateralVelTarget = dx * 0.6;
+        const lateralVel = lateralVelTarget;
 
         this.physicsBody.setLinvel({
             x: lateralVel,
@@ -305,7 +309,7 @@ class AIVehicle {
             z: targetVelZ
         }, true);
 
-        if (this.isChangingLane && Math.abs(dx) < 0.2) {
+        if (this.isChangingLane && Math.abs(dx) < 0.1) {
             this.isChangingLane = false;
         }
 
@@ -317,22 +321,22 @@ class AIVehicle {
         const currentRotation = this.physicsBody.rotation();
         const quat = new THREE.Quaternion(currentRotation.x, currentRotation.y, currentRotation.z, currentRotation.w);
 
-        if (Math.abs(lateralVel) > 0.1) {
-            const tiltAmount = Math.max(-0.25, Math.min(0.25, lateralVel * 0.08 * this.directionZ));
-            const tiltQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), tiltAmount);
+        // Determine local turning intent
+        const turningRight = dx > 0.1;
+        const turningLeft = dx < -0.1;
+
+        // Progressive tilt/yaw towards target lane
+        const targetTilt = turningRight ? -0.15 : (turningLeft ? 0.15 : 0);
+        this.currentTilt += (targetTilt - this.currentTilt) * 0.05;
+
+        if (Math.abs(this.currentTilt) > 0.001) {
+            const tiltQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.currentTilt);
             quat.multiply(tiltQuat);
         }
         this.mesh.quaternion.copy(quat);
 
         // Update AI Indicators
         if (indicatorFlash) {
-            const dx = this.laneX - pos.x;
-            // Indicators: moving to +X is Right for forward traffic (-Z) and Left for reverse traffic (+Z).
-            // But wait, the previous logic was: turningLeft = directionZ > 0 ? dx > 0.1 : dx < -0.1
-            // Let's swap them as requested by user's observation.
-            const turningRight = this.directionZ > 0 ? dx > 0.1 : dx < -0.1;
-            const turningLeft = this.directionZ > 0 ? dx < -0.1 : dx > 0.1;
-
             const leftActive = this.isChangingLane && turningLeft;
             const rightActive = this.isChangingLane && turningRight;
 
@@ -468,6 +472,22 @@ async function init() {
     controls.target.set(0, 2, 0);
     controls.update();
 
+    // Minimap setup
+    const minimapSize = 40;
+    minimapCamera = new THREE.OrthographicCamera(
+        -minimapSize, minimapSize,
+        minimapSize, -minimapSize,
+        1, 1000
+    );
+    minimapCamera.position.set(0, 50, 0);
+    minimapCamera.lookAt(0, 0, 0);
+
+    minimapRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    minimapRenderer.setSize(180, 180);
+    minimapRenderer.setPixelRatio(window.devicePixelRatio);
+    const container = document.getElementById('minimap-container');
+    if (container) container.appendChild(minimapRenderer.domElement);
+
     stats = new Stats();
     document.body.appendChild(stats.dom);
 
@@ -562,7 +582,7 @@ async function createCar() {
     loader.setDRACOLoader(dracoLoader);
 
     const gltf = await loader.loadAsync('models/ferrari/ferrari.glb');
-    const ferrariModel = gltf.scene;
+    ferrariModel = gltf.scene;
     car = new THREE.Group();
     scene.add(car);
 
@@ -864,5 +884,12 @@ function animate() {
     if (physicsHelper) physicsHelper.update();
     if (composer) composer.render();
     else renderer.render(scene, camera);
+
+    if (minimapCamera && minimapRenderer && car) {
+        minimapCamera.position.set(car.position.x, 100, car.position.z);
+        minimapCamera.lookAt(car.position.x, 0, car.position.z);
+        minimapRenderer.render(scene, minimapCamera);
+    }
+
     stats.update();
 }
