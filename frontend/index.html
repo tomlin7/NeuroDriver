@@ -20,12 +20,6 @@
   <div id="hud-overlay">
     <!-- Top Center: Status Indicators -->
     <div id="top-center">
-      <div id="indicator-left" class="indicator">
-        <svg class="icon" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z" />
-        </svg>
-      </div>
-
       <div id="autopilot-indicator">
         <svg class="icon" viewBox="0 0 24 24">
           <path fill="currentColor" d="M12,2L4.5,20.29L5.21,21L12,18L18.79,21L19.5,20.29L12,2Z" />
@@ -39,12 +33,6 @@
             d="M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z" />
         </svg>
         <span id="view-label">THIRD PERSON</span>
-      </div>
-
-      <div id="indicator-right" class="indicator">
-        <svg class="icon" viewBox="0 0 24 24">
-          <path fill="currentColor" d="M4,11V13H16L10.5,18.5L11.92,19.92L19.84,12L11.92,4.08L10.5,5.5L16,11H4Z" />
-        </svg>
       </div>
     </div>
 
@@ -60,6 +48,20 @@
         <div id="gear-R">R</div>
         <div id="gear-N">N</div>
         <div id="gear-D" class="active">D</div>
+      </div>
+    </div>
+
+    <!-- Bottom Center: Turn Indicators -->
+    <div id="bottom-center">
+      <div id="indicator-left" class="indicator-triangle">
+        <svg viewBox="0 0 24 24">
+          <path d="M18,6L6,12L18,18V6Z" />
+        </svg>
+      </div>
+      <div id="indicator-right" class="indicator-triangle">
+        <svg viewBox="0 0 24 24">
+          <path d="M6,6L18,12L6,18V6Z" />
+        </svg>
       </div>
     </div>
 

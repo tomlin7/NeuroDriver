@@ -87,9 +87,31 @@ body {
     filter: drop-shadow(0 0 8px var(--fg-accent));
 }
 
-.indicator.active {
-    color: #ffaa00;
-    filter: drop-shadow(0 0 10px #ffaa00);
+#bottom-center {
+    grid-column: 2;
+    grid-row: 3;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    gap: 80px;
+    padding-bottom: 24px;
+}
+
+.indicator-triangle svg {
+    width: 32px;
+    height: 32px;
+}
+
+.indicator-triangle path {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.05);
+    stroke-width: 1.5;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.indicator-triangle.active path {
+    stroke: #ffaa00;
+    filter: drop-shadow(0 0 10px rgba(255, 170, 0, 0.6));
 }
 
 /* Controls Toggle */

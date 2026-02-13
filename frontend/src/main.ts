@@ -6,9 +6,14 @@ import Stats from 'three/addons/libs/stats.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { HUDManager } from './hud';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 
 let camera: THREE.PerspectiveCamera, scene: THREE.Scene, renderer: THREE.WebGLRenderer, stats: any;
+let composer: EffectComposer;
 let sunLight: THREE.DirectionalLight;
 
 let physics: any, physicsHelper: any, controls: OrbitControls;
@@ -398,6 +403,17 @@ async function init() {
     document.body.appendChild(renderer.domElement);
     renderer.setAnimationLoop(animate);
 
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+    bloomPass.threshold = 1.0; // High threshold to only bloom the indicators
+    bloomPass.strength = 1.5;
+    bloomPass.radius = 0.5;
+    composer.addPass(bloomPass);
+
+    composer.addPass(new OutputPass());
+
     controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 2, 0);
     controls.update();
@@ -710,6 +726,7 @@ function onWindowResize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    if (composer) composer.setSize(window.innerWidth, window.innerHeight);
 }
 
 function animate() {
@@ -795,6 +812,7 @@ function animate() {
     }
 
     if (physicsHelper) physicsHelper.update();
-    renderer.render(scene, camera);
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
     stats.update();
 }
