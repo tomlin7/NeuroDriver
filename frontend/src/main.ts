@@ -20,6 +20,7 @@ let sunLight: THREE.DirectionalLight;
 let physics: any, physicsHelper: any, controls: OrbitControls;
 let car: any, chassis: any, wheels: THREE.Object3D[], movement: any, vehicleController: any;
 let ferrariModel: THREE.Group;
+let treeModelV4: THREE.Group, treeModelV5: THREE.Group;
 let proxyBox: THREE.Mesh, wheelRotations: number[] = [0, 0, 0, 0];
 let viewMode: 'third' | 'first' = 'third';
 let lookYaw = 0, lookPitch = 0, steeringWheel: THREE.Object3D | null = null;
@@ -102,6 +103,49 @@ class WorldChunk {
         physics.addMesh(physicsMesh, 0); // mass 0 for static
         this.physicsBody = physicsMesh.userData.physics.body;
         this.meshes.push(physicsMesh);
+
+        // Trees
+        if (treeModelV4 || treeModelV5) {
+            const treeSpacing = 20;
+            const treeOffset = 18; // Distance from center
+            for (let z = 0; z < length; z += treeSpacing) {
+                // Left side
+                if (Math.random() > 0.3) {
+                    const treeType = (Math.random() > 0.5 && treeModelV5) ? treeModelV5 : treeModelV4;
+                    if (treeType) {
+                        const tree = treeType.clone();
+                        const scale = 0.8 + Math.random() * 0.4;
+                        tree.scale.set(scale, scale, scale);
+                        tree.rotation.y = Math.random() * Math.PI * 2;
+
+                        const xPos = -treeOffset - Math.random() * 10;
+                        const zPos = this.zOffset + z + (Math.random() * 10 - 5);
+                        tree.position.set(xPos, 0, zPos);
+
+                        scene.add(tree);
+                        this.meshes.push(tree);
+                    }
+                }
+
+                // Right side
+                if (Math.random() > 0.3) {
+                    const treeType = (Math.random() > 0.5 && treeModelV5) ? treeModelV5 : treeModelV4;
+                    if (treeType) {
+                        const tree = treeType.clone();
+                        const scale = 0.8 + Math.random() * 0.4;
+                        tree.scale.set(scale, scale, scale);
+                        tree.rotation.y = Math.random() * Math.PI * 2;
+
+                        const xPos = treeOffset + Math.random() * 10;
+                        const zPos = this.zOffset + z + (Math.random() * 10 - 5);
+                        tree.position.set(xPos, 0, zPos);
+
+                        scene.add(tree);
+                        this.meshes.push(tree);
+                    }
+                }
+            }
+        }
     }
 
     dispose(scene: THREE.Scene, physics: any) {
@@ -572,7 +616,39 @@ async function initPhysics() {
     physics = await RapierPhysics();
     physicsHelper = new RapierHelper(physics.world);
     scene.add(physicsHelper);
-    await createCar();
+    await Promise.all([
+        createCar(),
+        loadTrees()
+    ]);
+}
+
+async function loadTrees() {
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(dracoLoader);
+
+    try {
+        const gltf4 = await loader.loadAsync('models/jabami_anime_tree_v4.glb');
+        treeModelV4 = gltf4.scene;
+        treeModelV4.traverse((child: any) => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+            }
+        });
+
+        const gltf5 = await loader.loadAsync('models/jabami_anime_tree_v5.glb');
+        treeModelV5 = gltf5.scene;
+        treeModelV5.traverse((child: any) => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+            }
+        });
+    } catch (error) {
+        console.error("Error loading trees:", error);
+    }
 }
 
 async function createCar() {
