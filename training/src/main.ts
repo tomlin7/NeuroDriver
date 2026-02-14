@@ -72,7 +72,7 @@ class AIVehicle {
         if (this.directionZ > 0) this.mesh.rotation.y = Math.PI;
     }
 
-    update(allVehicles: AIVehicle[]) {
+    update(allVehicles: AIVehicle[], obstacleMeshes: THREE.Mesh[]) {
         if (!this.physicsBody) return;
 
         const pos = this.physicsBody.translation();
@@ -82,6 +82,7 @@ class AIVehicle {
 
         const scanAhead = 40;
 
+        // Scan other traffic vehicles
         for (const other of allVehicles) {
             if (other === this) continue;
             const otherPos = other.physicsBody.translation();
@@ -93,6 +94,20 @@ class AIVehicle {
                 let leaderSpeed = other.targetSpeed;
                 if (dist < 20) leaderSpeed -= (20 - dist) * 0.8;
                 currentTargetSpeed = Math.min(currentTargetSpeed, leaderSpeed);
+            }
+        }
+
+        // Scan agent cars (obstacle meshes)
+        for (const mesh of obstacleMeshes) {
+            const mPos = mesh.position;
+            const sameLane = Math.abs(mPos.x - this.laneX) < 2.0;
+            const isAhead = (this.directionZ < 0) ? (mPos.z < pos.z) : (mPos.z > pos.z);
+            const dist = Math.abs(mPos.z - pos.z);
+
+            if (sameLane && isAhead && dist < scanAhead) {
+                // Treat agent as a slow/stopped obstacle
+                const approachSpeed = Math.max(0, this.targetSpeed - (scanAhead - dist) * 0.6);
+                currentTargetSpeed = Math.min(currentTargetSpeed, approachSpeed);
             }
         }
 
@@ -136,23 +151,70 @@ class AIVehicle {
 
 class TrafficManager {
     vehicles: AIVehicle[] = [];
+    private sceneRef: THREE.Scene | null = null;
+    private physicsRef: any = null;
+    private spawnTimer: number = 0;
+    private readonly TARGET_COUNT = 20;
+    private readonly SPAWN_INTERVAL = 1.5; // seconds between spawn attempts
 
     initialize(scene: THREE.Scene, physics: any) {
-        // Spawn staggered traffic in left-side lanes (oncoming, lanes 0 and 1)
-        // These drive in +Z direction (towards positive Z)
-        for (let i = 0; i < 15; i++) {
-            const lane = Math.floor(Math.random() * 2); // Only left lanes (0, 1)
-            const z = -(Math.random() * LEVEL_LENGTH);
-            const isClear = this.vehicles.every(v => Math.abs(v.mesh.position.z - z) > 20);
-            if (isClear) {
-                this.vehicles.push(new AIVehicle(z, lane, scene, physics));
-            }
+        this.sceneRef = scene;
+        this.physicsRef = physics;
+
+        // Initial batch — spread across all 4 lanes
+        for (let i = 0; i < this.TARGET_COUNT; i++) {
+            const lane = i % 4; // All 4 lanes
+            // Spread along the road, leaving the start zone clear
+            const z = -(40 + Math.random() * (LEVEL_LENGTH - 80));
+            this.trySpawn(z, lane);
         }
     }
 
-    update() {
+    private trySpawn(z: number, lane: number): boolean {
+        if (!this.sceneRef || !this.physicsRef) return false;
+        // Check clearance — don't spawn on top of existing vehicles
+        const laneX = LANE_POSITIONS[lane];
+        const isClear = this.vehicles.every(v => {
+            const vPos = v.mesh.position;
+            return !(Math.abs(vPos.x - laneX) < 2 && Math.abs(vPos.z - z) < 15);
+        });
+        if (isClear) {
+            this.vehicles.push(new AIVehicle(z, lane, this.sceneRef, this.physicsRef));
+            return true;
+        }
+        return false;
+    }
+
+    update(agentMeshes: THREE.Mesh[] = []) {
+        if (!this.sceneRef || !this.physicsRef) return;
+
+        // Update all vehicles
         for (const v of this.vehicles) {
-            v.update(this.vehicles);
+            v.update(this.vehicles, agentMeshes);
+        }
+
+        // Despawn vehicles that left the road
+        const toRemove: AIVehicle[] = [];
+        for (const v of this.vehicles) {
+            const pos = v.physicsBody ? v.physicsBody.translation() : v.mesh.position;
+            // Gone past either end of the road (with some buffer)
+            if (pos.z > 50 || pos.z < -(LEVEL_LENGTH + 50)) {
+                toRemove.push(v);
+            }
+        }
+        for (const v of toRemove) {
+            v.dispose(this.sceneRef, this.physicsRef);
+            this.vehicles.splice(this.vehicles.indexOf(v), 1);
+        }
+
+        // Continuous spawning — maintain target density
+        this.spawnTimer += 1 / 60;
+        if (this.spawnTimer >= this.SPAWN_INTERVAL && this.vehicles.length < this.TARGET_COUNT) {
+            this.spawnTimer = 0;
+            const lane = Math.floor(Math.random() * 4); // Any lane
+            // Spawn at the entry edge for this lane's direction
+            const z = lane < 2 ? -(LEVEL_LENGTH - 20) : -20;
+            this.trySpawn(z, lane);
         }
     }
 
@@ -463,7 +525,7 @@ async function initPhysics() {
         mutationAmount: 0.15,
         eliteCount: 3,
         generationTimeLimit: 25,
-        networkShape: [12, 10, 6, 3]
+        networkShape: [13, 10, 6, 3]
     });
 
     trainingManager.trafficMeshes = trafficManager.getMeshes();
@@ -493,7 +555,7 @@ function createFixedLevel() {
     scene.add(ground);
 
     // Grid texture
-    new THREE.TextureLoader().load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/grid.png', (texture) => {
+    new THREE.TextureLoader().load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/terrain/grasslight-big.jpg', (texture) => {
         texture.wrapS = THREE.RepeatWrapping;
         texture.wrapT = THREE.RepeatWrapping;
         texture.repeat.set(80, LEVEL_LENGTH / 1.25);
@@ -619,8 +681,8 @@ function animate() {
         indicatorFlash = !indicatorFlash;
     }
 
-    // Update traffic
-    trafficManager.update();
+    // Update traffic — pass agent meshes so traffic can see and avoid them
+    trafficManager.update(trainingManager.getAliveMeshes());
 
     // Update training — pass traffic meshes + wall meshes as obstacles
     trainingManager.trafficMeshes = [...trafficManager.getMeshes(), ...wallMeshes];

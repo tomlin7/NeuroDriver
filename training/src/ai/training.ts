@@ -9,13 +9,14 @@
  * in the main game — same wheel positions, suspension, friction, steering dynamics,
  * engine force model, speed limiting, and auto-braking.
  * 
- * SENSOR INPUTS (12 total):
+ * SENSOR INPUTS (13 total):
  *   [0..6]  - 7 raycast distances (obstacles + road boundaries)
  *   [7]     - normalized forward speed  
  *   [8]     - normalized lateral position on road (-1=left edge, +1=right edge)
  *   [9]     - closest traffic ahead distance (normalized, 0=close, 1=far/none)
  *   [10]    - left lane clear?  (0=blocked, 1=clear)
  *   [11]    - right lane clear? (0=blocked, 1=clear)
+ *   [12]    - closest traffic behind distance (normalized, 0=close, 1=far/none)
  * 
  * OUTPUTS (3 total):
  *   [0] - steering      (-1 = full left, +1 = full right)
@@ -37,12 +38,12 @@ export interface TrainingConfig {
 }
 
 export const DEFAULT_CONFIG: TrainingConfig = {
-    populationSize: 30,
-    mutationRate: 0.3,
-    mutationAmount: 0.15,
-    eliteCount: 3,
-    generationTimeLimit: 25,
-    networkShape: [12, 10, 6, 3] // 12 inputs -> 10 hidden -> 6 hidden -> 3 outputs
+    populationSize: 50,
+    mutationRate: 0.4,
+    mutationAmount: 0.2,
+    eliteCount: 5,
+    generationTimeLimit: 30,
+    networkShape: [13, 10, 6, 3]
 };
 
 // Road constants matching the fixed level
@@ -132,22 +133,33 @@ export class TrainingManager {
         this.generationTimer = 0;
         const agents: AgentCar[] = [];
 
+        // Collect top parents from previous generation for tournament selection
+        const topBrains: NeuralNetwork[] = [];
+        if (this.generation > 1) {
+            // Use top 5 brains (or bestBrainAllTime + bestBrain)
+            const sorted = [...this.agents].sort((a, b) => b.fitness - a.fitness);
+            const topCount = Math.min(5, sorted.length);
+            for (let t = 0; t < topCount; t++) {
+                topBrains.push(NeuralNetwork.clone(sorted[t].brain));
+            }
+            if (this.bestBrainAllTime && topBrains.length > 0) {
+                topBrains[0] = NeuralNetwork.clone(this.bestBrainAllTime);
+            }
+        }
+
         for (let i = 0; i < this.config.populationSize; i++) {
             let brain: NeuralNetwork;
 
-            if (this.generation === 1) {
+            if (this.generation === 1 || topBrains.length === 0) {
                 brain = new NeuralNetwork(this.config.networkShape);
-            } else if (this.bestBrain) {
-                if (i < this.config.eliteCount) {
-                    // Elite: exact clone of the best brain
-                    brain = NeuralNetwork.clone(this.bestBrain);
-                } else {
-                    // Mutated offspring
-                    brain = NeuralNetwork.clone(this.bestBrain);
-                    NeuralNetwork.mutate(brain, this.config.mutationAmount);
-                }
+            } else if (i < this.config.eliteCount) {
+                // Elite: exact clones of best brains
+                brain = NeuralNetwork.clone(topBrains[i % topBrains.length]);
             } else {
-                brain = new NeuralNetwork(this.config.networkShape);
+                // Tournament: pick random parent from top brains, then mutate
+                const parent = topBrains[Math.floor(Math.random() * topBrains.length)];
+                brain = NeuralNetwork.clone(parent);
+                NeuralNetwork.mutate(brain, this.config.mutationAmount);
             }
 
             const agent = this.createAgent(i, brain);
@@ -170,7 +182,7 @@ export class TrainingManager {
         const laneIdx = index % LANE_POSITIONS_RIGHT.length;
         const laneX = LANE_POSITIONS_RIGHT[laneIdx];
         const row = Math.floor(index / LANE_POSITIONS_RIGHT.length);
-        const zOffset = -(row * 12);
+        const zOffset = -(30 + row * 12);
 
         // Physics proxy mesh (same dimensions as player car)
         const geometry = new THREE.BoxGeometry(2, 0.6, 4.2);
@@ -351,7 +363,8 @@ export class TrainingManager {
             normalizedLanePos,                  // [8]     lateral position
             trafficAwareness.aheadDist,         // [9]     closest traffic ahead (0=close, 1=far)
             trafficAwareness.leftClear,         // [10]    left lane clear (0=no, 1=yes)
-            trafficAwareness.rightClear         // [11]    right lane clear (0=no, 1=yes)
+            trafficAwareness.rightClear,        // [11]    right lane clear (0=no, 1=yes)
+            trafficAwareness.rearDist           // [12]    closest traffic behind (0=close, 1=far)
         ];
 
         const outputs = NeuralNetwork.feedForward(inputs, agent.brain);
@@ -397,11 +410,14 @@ export class TrainingManager {
         agent.smoothSteeringAccum += steerDelta;
         agent.lastSteering = outputs[0];
 
-        // Collision / imminent crash detection via front sensors
+        // Collision detection via front sensors (only count transitions, not every frame)
         const frontSensorAvg = (sensorReading.distances[2] + sensorReading.distances[3] + sensorReading.distances[4]) / 3;
-        if (frontSensorAvg > 0.8) { // Very close hit on front sensors
-            agent.crashCount++;
+        const wasInDanger = (agent as any)._inDanger || false;
+        const isInDanger = frontSensorAvg > 0.85;
+        if (isInDanger && !wasInDanger) {
+            agent.crashCount++; // Only count the moment of entering danger
         }
+        (agent as any)._inDanger = isInDanger;
 
         // Overtake tracking: if agent is beside or just passed a traffic car while in a valid right lane
         for (const trafficMesh of obstacles) {
@@ -424,10 +440,10 @@ export class TrainingManager {
         // ========== KILL CONDITIONS ==========
         const offRoad = pos.x < ROAD_LEFT_EDGE - 2 || pos.x > ROAD_RIGHT_EDGE + 2;
         const flipped = pos.y < -1 || pos.y > 4;
-        const stuck = agent.stuckTime > 5;
-        const wrongWayTooLong = agent.wrongWayTime > 3;
+        const stuck = agent.stuckTime > 4;
+        const wrongWayTooLong = agent.wrongWayTime > 2;
         const tooFarBack = pos.z > 50;
-        const wrongLaneTooLong = agent.wrongLaneTime > 6;
+        const wrongLaneTooLong = agent.wrongLaneTime > 4;
 
         if (offRoad || flipped || stuck || wrongWayTooLong || tooFarBack || wrongLaneTooLong) {
             agent.alive = false;
@@ -463,9 +479,11 @@ export class TrainingManager {
         aheadDist: number;
         leftClear: number;
         rightClear: number;
+        rearDist: number;
     } {
         const scanRange = 50;
         let closestAhead = scanRange;
+        let closestBehind = scanRange;
         let leftClear = 1.0;
         let rightClear = 1.0;
 
@@ -474,42 +492,41 @@ export class TrainingManager {
 
         for (const mesh of obstacles) {
             const tPos = mesh.position;
-
-            // Only care about traffic ahead of us (in -Z direction)
-            const dz = pos.z - tPos.z;
-            if (dz < 0 || dz > scanRange) continue;
-
             const dx = tPos.x - pos.x;
+            const dz = pos.z - tPos.z; // positive = traffic ahead (-Z)
 
-            // Traffic in our lane (within ±2m laterally)?
-            if (Math.abs(dx) < 2.5) {
-                closestAhead = Math.min(closestAhead, dz);
+            // Traffic ahead (in -Z direction)
+            if (dz > 0 && dz < scanRange) {
+                if (Math.abs(dx) < 2.5) {
+                    closestAhead = Math.min(closestAhead, dz);
+                }
+
+                const leftLaneX = currentLaneX - LANE_WIDTH;
+                if (Math.abs(tPos.x - leftLaneX) < 2.5 && dz < 30) {
+                    leftClear = 0.0;
+                }
+
+                const rightLaneX = currentLaneX + LANE_WIDTH;
+                if (Math.abs(tPos.x - rightLaneX) < 2.5 && dz < 30) {
+                    rightClear = 0.0;
+                }
             }
 
-            // Check left lane (-4m from current lane center)
-            const leftLaneX = currentLaneX - LANE_WIDTH;
-            if (Math.abs(tPos.x - leftLaneX) < 2.5 && dz < 30) {
-                leftClear = 0.0;
-            }
-
-            // Check right lane (+4m from current lane center)
-            const rightLaneX = currentLaneX + LANE_WIDTH;
-            if (Math.abs(tPos.x - rightLaneX) < 2.5 && dz < 30) {
-                rightClear = 0.0;
+            // Traffic behind (in +Z direction from agent)
+            if (dz < 0 && Math.abs(dz) < scanRange) {
+                if (Math.abs(dx) < 2.5) {
+                    closestBehind = Math.min(closestBehind, Math.abs(dz));
+                }
             }
         }
 
         // Don't allow lane change into oncoming lanes
         if (currentLaneIdx <= 1) {
-            // Already in left lanes — left is more oncoming
             leftClear = 0.0;
         }
         if (currentLaneIdx === 2) {
-            // In rightmost valid lane — left goes to center divider (risky)
             leftClear = 0.0;
         }
-
-        // Don't allow going further right than lane 3
         if (currentLaneIdx >= 3) {
             rightClear = 0.0;
         }
@@ -517,7 +534,8 @@ export class TrainingManager {
         return {
             aheadDist: 1.0 - Math.min(1.0, closestAhead / scanRange),
             leftClear,
-            rightClear
+            rightClear,
+            rearDist: 1.0 - Math.min(1.0, closestBehind / scanRange)
         };
     }
 
@@ -664,52 +682,35 @@ export class TrainingManager {
     private calculateFitness(agent: AgentCar): number {
         let fitness = 0;
 
-        // ====== REWARDS ======
+        // ====== PRIMARY: distance is king ======
+        fitness += agent.distanceTraveled * 5.0;
 
-        // Primary: distance traveled forward (strongest signal)
-        fitness += agent.distanceTraveled * 3.0;
+        // Speed bonus (reward maintaining decent speed)
+        if (agent.avgSpeed > 5) {
+            fitness += agent.avgSpeed * 2.0;
+        }
 
-        // Speed reward: faster is better (up to a point)
-        fitness += agent.avgSpeed * agent.timeSurvived * 0.15;
-
-        // Survival bonus (mild — we don't want cars that just sit still)
-        fitness += agent.timeSurvived * 0.3;
-
-        // Lane centering reward: inverse of accumulated deviation
-        // Lower deviation = higher reward
-        const laneKeepingScore = Math.max(0, agent.timeSurvived * 2 - agent.laneDeviationAccum * 0.5);
-        fitness += laneKeepingScore;
-
-        // Smooth steering reward
-        const avgJerk = agent.smoothSteeringAccum / Math.max(1, agent.speedSamples);
-        const smoothnessBonus = Math.max(0, 1.0 - avgJerk * 2) * agent.timeSurvived * 0.5;
-        fitness += smoothnessBonus;
+        // Survival bonus (mild)
+        fitness += agent.timeSurvived * 1.0;
 
         // Overtake reward
-        fitness += agent.overtakeCount * 20;
+        fitness += agent.overtakeCount * 30;
 
-        // ====== PENALTIES ======
+        // ====== PENALTIES (proportional, not crushing) ======
 
-        // Wrong lane (oncoming)
-        fitness -= agent.wrongLaneTime * 40;
+        // Wrong lane / wrong way
+        fitness -= agent.wrongLaneTime * 15;
+        fitness -= agent.wrongWayTime * 25;
 
-        // Wrong direction
-        fitness -= agent.wrongWayTime * 60;
+        // Crashes (per-event, not per-frame now)
+        fitness -= agent.crashCount * 10;
 
-        // Near-collisions
-        fitness -= agent.crashCount * 5;
+        // Lane deviation (mild — don't over-penalize early exploration)
+        fitness -= agent.laneDeviationAccum * 0.2;
 
-        // Off-road presence (x position)
-        const pos = agent.physicsBody?.isValid() ? agent.physicsBody.translation() : null;
-        if (pos) {
-            // Penalty for being outside the right lanes
-            if (pos.x < 0) {
-                fitness -= 25; // In oncoming lanes
-            }
-            if (pos.x > ROAD_RIGHT_EDGE || pos.x < ROAD_LEFT_EDGE) {
-                fitness -= 50; // Off road entirely
-            }
-        }
+        // Jerky steering penalty
+        const avgJerk = agent.smoothSteeringAccum / Math.max(1, agent.speedSamples);
+        fitness -= avgJerk * 2;
 
         return Math.max(0, fitness);
     }
@@ -774,6 +775,13 @@ export class TrainingManager {
         const alive = this.agents.filter(a => a.alive);
         if (alive.length === 0) return null;
         return alive.reduce((best, a) => a.fitness > best.fitness ? a : best, alive[0]);
+    }
+
+    /**
+     * Get meshes of all alive agents (for traffic collision avoidance).
+     */
+    getAliveMeshes(): THREE.Mesh[] {
+        return this.agents.filter(a => a.alive).map(a => a.mesh);
     }
 
     /**
