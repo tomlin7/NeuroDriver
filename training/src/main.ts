@@ -355,7 +355,7 @@ function setupControls() {
     if (followToggle) {
         followToggle.addEventListener('click', () => {
             cameraMode = cameraMode === 'free' ? 'follow' : 'free';
-            (followToggle as HTMLElement).textContent = cameraMode === 'follow' ? '📸 FOLLOWING BEST' : '🎥 FREE CAMERA';
+            (followToggle as HTMLElement).textContent = cameraMode === 'follow' ? 'FOLLOWING BEST' : 'FREE CAMERA';
             (followToggle as HTMLElement).classList.toggle('active', cameraMode === 'follow');
 
             // Show/hide speedometer based on mode
@@ -369,7 +369,7 @@ function setupControls() {
     if (raysToggle) {
         raysToggle.addEventListener('click', () => {
             trainingManager.showSensorRays = !trainingManager.showSensorRays;
-            (raysToggle as HTMLElement).textContent = trainingManager.showSensorRays ? '🔦 RAYS ON' : '🔦 RAYS OFF';
+            (raysToggle as HTMLElement).textContent = trainingManager.showSensorRays ? 'SENSOR RAYS' : 'RAYS OFF';
             (raysToggle as HTMLElement).classList.toggle('active', trainingManager.showSensorRays);
         });
     }
@@ -461,7 +461,7 @@ async function initPhysics() {
         mutationAmount: 0.15,
         eliteCount: 3,
         generationTimeLimit: 25,
-        networkShape: [9, 8, 4, 2]
+        networkShape: [12, 10, 6, 3]
     });
 
     trainingManager.trafficMeshes = trafficManager.getMeshes();

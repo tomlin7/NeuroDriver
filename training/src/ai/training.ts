@@ -2,8 +2,25 @@
  * Training Manager — Genetic Algorithm / Neuroevolution
  * 
  * Manages a population of neural-network-driven cars.
- * Each car has its own physics body + vehicle controller + sensor system.
+ * Each car has its own Rapier vehicle controller + sensor system.
  * Evaluates fitness, performs selection/crossover/mutation between generations.
+ * 
+ * PHYSICS: Uses the exact same Rapier `createVehicleController` as the player car
+ * in the main game — same wheel positions, suspension, friction, steering dynamics,
+ * engine force model, speed limiting, and auto-braking.
+ * 
+ * SENSOR INPUTS (12 total):
+ *   [0..6]  - 7 raycast distances (obstacles + road boundaries)
+ *   [7]     - normalized forward speed  
+ *   [8]     - normalized lateral position on road (-1=left edge, +1=right edge)
+ *   [9]     - closest traffic ahead distance (normalized, 0=close, 1=far/none)
+ *   [10]    - left lane clear?  (0=blocked, 1=clear)
+ *   [11]    - right lane clear? (0=blocked, 1=clear)
+ * 
+ * OUTPUTS (3 total):
+ *   [0] - steering      (-1 = full left, +1 = full right)
+ *   [1] - accel/brake   (-1 = full brake, +1 = full accel)
+ *   [2] - lane change intent (< -0.3 = want left, > 0.3 = want right, else stay)
  */
 import * as THREE from 'three';
 import { NeuralNetwork } from './network';
@@ -16,7 +33,7 @@ export interface TrainingConfig {
     mutationAmount: number;
     eliteCount: number;
     generationTimeLimit: number; // seconds
-    networkShape: number[];     // e.g. [9, 8, 4, 2]
+    networkShape: number[];     // e.g. [12, 10, 6, 3]
 }
 
 export const DEFAULT_CONFIG: TrainingConfig = {
@@ -25,13 +42,17 @@ export const DEFAULT_CONFIG: TrainingConfig = {
     mutationAmount: 0.15,
     eliteCount: 3,
     generationTimeLimit: 25,
-    networkShape: [9, 8, 4, 2] // 9 inputs -> 8 hidden -> 4 hidden -> 2 outputs
+    networkShape: [12, 10, 6, 3] // 12 inputs -> 10 hidden -> 6 hidden -> 3 outputs
 };
 
-// Road constants matching the level
-const LANE_POSITIONS = [2, 6]; // Right-side lanes only (left = oncoming)
+// Road constants matching the fixed level
+const LANE_POSITIONS_RIGHT = [2, 6];   // Right-side lanes (our traffic direction: -Z)
+// Left-side lanes (oncoming direction: +Z) — indices 0,1 in ALL_LANE_POSITIONS
+const ALL_LANE_POSITIONS = [-6, -2, 2, 6];
 const ROAD_LEFT_EDGE = -8;
 const ROAD_RIGHT_EDGE = 8;
+const RIGHT_LANE_CENTER_MIN = 0;  // The divider between oncoming and our lanes
+const LANE_WIDTH = 4;
 
 export interface AgentCar {
     id: number;
@@ -47,14 +68,24 @@ export interface AgentCar {
     lastZ: number;
     timeSurvived: number;
     wrongWayTime: number;
+    wrongLaneTime: number;
     stuckTime: number;
     lastSpeed: number;
+    avgSpeed: number;
+    speedSamples: number;
     sensorReading: SensorReading | null;
     wheelRotations: number[];
     accelerateForce: number;
     steeringValue: number;
     spawnLane: number;
-    rayGroup: THREE.Group; // For visualizing sensor rays
+    currentLane: number;        // which lane index (0-3) the car is in
+    laneDeviationAccum: number; // accumulated lateral deviation from lane center
+    crashCount: number;         // how many times sensor detected imminent collision
+    overtakeCount: number;      // successful overtakes (passed traffic while staying in valid lane)
+    smoothSteeringAccum: number; // penalize jerky steering
+    lastSteering: number;
+    laneChangeIntent: number;   // current lane change output value
+    rayGroup: THREE.Group;
 }
 
 export class TrainingManager {
@@ -105,14 +136,13 @@ export class TrainingManager {
             let brain: NeuralNetwork;
 
             if (this.generation === 1) {
-                // First generation: fully random brains
                 brain = new NeuralNetwork(this.config.networkShape);
             } else if (this.bestBrain) {
-                if (i < this.config.eliteCount && this.bestBrain) {
-                    // Elite: clone the best brain without mutation
+                if (i < this.config.eliteCount) {
+                    // Elite: exact clone of the best brain
                     brain = NeuralNetwork.clone(this.bestBrain);
                 } else {
-                    // Mutated offspring of the best brain
+                    // Mutated offspring
                     brain = NeuralNetwork.clone(this.bestBrain);
                     NeuralNetwork.mutate(brain, this.config.mutationAmount);
                 }
@@ -128,23 +158,24 @@ export class TrainingManager {
     }
 
     /**
-     * Create a single agent car with physics.
+     * Create a single agent car with full Rapier vehicle controller.
+     * Uses the EXACT same physics setup as the player car in the main game.
      */
     private createAgent(index: number, brain: NeuralNetwork): AgentCar {
         if (!this.scene || !this.physics) throw new Error('Not initialized');
 
         const id = this.nextId++;
 
-        // Spawn in right-side lanes, staggered along Z
-        const laneIdx = index % LANE_POSITIONS.length;
-        const laneX = LANE_POSITIONS[laneIdx];
-        const row = Math.floor(index / LANE_POSITIONS.length);
-        const zOffset = -(row * 12); // Stagger cars 12m apart along Z
+        // Spawn in right-side lanes only, staggered along Z
+        const laneIdx = index % LANE_POSITIONS_RIGHT.length;
+        const laneX = LANE_POSITIONS_RIGHT[laneIdx];
+        const row = Math.floor(index / LANE_POSITIONS_RIGHT.length);
+        const zOffset = -(row * 12);
 
-        // Create physics box (same as player car proxy)
+        // Physics proxy mesh (same dimensions as player car)
         const geometry = new THREE.BoxGeometry(2, 0.6, 4.2);
-        const hue = (index / this.config.populationSize) * 0.7; // Rainbow colors
-        const color = new THREE.Color().setHSL(hue, 0.8, 0.5);
+        const hue = (index / this.config.populationSize) * 0.7;
+        const color = new THREE.Color().setHSL(hue, 0.75, 0.45);
         const material = new THREE.MeshStandardMaterial({
             color,
             transparent: true,
@@ -155,19 +186,20 @@ export class TrainingManager {
         mesh.position.set(laneX, 0.5, zOffset);
         this.scene.add(mesh);
 
-        // Physics
+        // Add to physics world (mass: 1500kg — same as player car)
         this.physics.addMesh(mesh, 1500, 0.5, 0.1, 0.5);
         const physicsBody = mesh.userData.physics.body;
 
-        // Vehicle controller (same params as player car)
+        // ====== RAPIER VEHICLE CONTROLLER ======
+        // This is the exact same controller as the player car in main game
         const vehicleController = this.physics.world.createVehicleController(physicsBody);
 
         const wheels: THREE.Object3D[] = [];
         const wheelPositions = [
-            { x: -0.9, y: 0.0, z: -1.15 },
-            { x: 0.9, y: 0.0, z: -1.15 },
-            { x: -0.9, y: 0.0, z: 1.50 },
-            { x: 0.9, y: 0.0, z: 1.50 }
+            { x: -0.9, y: 0.0, z: -1.15 },  // Front-left
+            { x: 0.9, y: 0.0, z: -1.15 },   // Front-right
+            { x: -0.9, y: 0.0, z: 1.50 },   // Rear-left
+            { x: 0.9, y: 0.0, z: 1.50 }     // Rear-right
         ];
 
         wheelPositions.forEach((pos, idx) => {
@@ -179,15 +211,13 @@ export class TrainingManager {
             vehicleController.addWheel(pos, wheelDirection, wheelAxle, suspensionRestLength, wheelRadius);
             vehicleController.setWheelSuspensionStiffness(idx, 30.0);
             vehicleController.setWheelFrictionSlip(idx, 1000.0);
-            // Front wheels steer (z < 0)
-            vehicleController.setWheelSteering(idx, pos.z < 0);
 
             const wheel = new THREE.Object3D();
             wheel.position.set(pos.x, pos.y, pos.z);
             wheels.push(wheel);
             mesh.add(wheel);
 
-            // Small visual cylinder for wheel
+            // Visual wheel cylinder
             const wheelGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.3, 8);
             wheelGeo.rotateZ(Math.PI * 0.5);
             const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
@@ -195,10 +225,9 @@ export class TrainingManager {
             wheel.add(wheelMesh);
         });
 
-        // Sensor system
+        // Sensor: 7 rays, 40m range, 108° spread
         const sensor = new Sensor(7, 40, Math.PI * 0.6);
 
-        // Ray visualization group
         const rayGroup = new THREE.Group();
         this.scene.add(rayGroup);
 
@@ -216,13 +245,23 @@ export class TrainingManager {
             lastZ: zOffset,
             timeSurvived: 0,
             wrongWayTime: 0,
+            wrongLaneTime: 0,
             stuckTime: 0,
             lastSpeed: 0,
+            avgSpeed: 0,
+            speedSamples: 0,
             sensorReading: null,
             wheelRotations: [0, 0, 0, 0],
             accelerateForce: 0,
             steeringValue: 0,
             spawnLane: laneIdx,
+            currentLane: laneIdx + 2,  // Map to ALL_LANE_POSITIONS index (right lanes = 2,3)
+            laneDeviationAccum: 0,
+            crashCount: 0,
+            overtakeCount: 0,
+            smoothSteeringAccum: 0,
+            lastSteering: 0,
+            laneChangeIntent: 0,
             rayGroup
         };
     }
@@ -237,13 +276,11 @@ export class TrainingManager {
 
         const aliveAgents = this.agents.filter(a => a.alive);
 
-        // End generation if all dead or time limit reached
         if (aliveAgents.length === 0 || this.generationTimer > this.config.generationTimeLimit) {
             this.endGeneration();
             return;
         }
 
-        // Collect obstacle meshes (AI traffic)
         const obstacles = this.trafficMeshes;
 
         for (const agent of this.agents) {
@@ -269,22 +306,27 @@ export class TrainingManager {
         const rot = agent.physicsBody.rotation();
         const linvel = agent.physicsBody.linvel();
 
-        // Update mesh position from physics
+        // Sync mesh from physics
         agent.mesh.position.set(pos.x, pos.y, pos.z);
         agent.mesh.quaternion.set(rot.x, rot.y, rot.z, rot.w);
 
-        // Calculate heading from quaternion
+        // Heading from quaternion
         const forward = new THREE.Vector3(0, 0, -1);
         forward.applyQuaternion(agent.mesh.quaternion);
         const heading = Math.atan2(-forward.x, -forward.z);
 
-        // Speed (signed along forward direction)
+        // Speed (signed along forward direction — positive = moving forward in -Z)
         const velocity = new THREE.Vector3(linvel.x, linvel.y, linvel.z);
         const fwdDir = new THREE.Vector3(0, 0, 1).applyQuaternion(agent.mesh.quaternion);
         const speed = velocity.dot(fwdDir);
         agent.lastSpeed = speed;
 
+        // Track average speed
+        agent.speedSamples++;
+        agent.avgSpeed += (Math.max(0, speed) - agent.avgSpeed) / agent.speedSamples;
+
         // ========== SENSE ==========
+        // Basic raycast sensors
         const sensorReading = agent.sensor.cast(
             agent.mesh.position,
             heading,
@@ -293,41 +335,83 @@ export class TrainingManager {
         );
         agent.sensorReading = sensorReading;
 
+        // Advanced traffic awareness
+        const trafficAwareness = this.getTrafficAwareness(pos, obstacles);
+
         // Visualize rays
         this.updateRayVisualization(agent, sensorReading);
 
         // ========== THINK ==========
-        // Inputs: 7 ray distances + speed (normalized) + lane position (normalized)
         const normalizedSpeed = Math.max(0, Math.min(1, Math.abs(speed) / 30));
         const normalizedLanePos = (pos.x - 0) / ROAD_RIGHT_EDGE; // -1 to 1
 
         const inputs = [
-            ...sensorReading.distances,  // 7 values
-            normalizedSpeed,              // 1 value
-            normalizedLanePos             // 1 value
+            ...sensorReading.distances,        // [0..6]  7 raycast distances
+            normalizedSpeed,                    // [7]     speed
+            normalizedLanePos,                  // [8]     lateral position
+            trafficAwareness.aheadDist,         // [9]     closest traffic ahead (0=close, 1=far)
+            trafficAwareness.leftClear,         // [10]    left lane clear (0=no, 1=yes)
+            trafficAwareness.rightClear         // [11]    right lane clear (0=no, 1=yes)
         ];
 
         const outputs = NeuralNetwork.feedForward(inputs, agent.brain);
-        // outputs[0] = steering (-1 to 1)
-        // outputs[1] = acceleration/brake (-1 to 1)
+        // outputs[0] = steering      (-1 to 1)
+        // outputs[1] = accel/brake   (-1 to 1)
+        // outputs[2] = lane change intent
+
+        agent.laneChangeIntent = outputs[2];
 
         // ========== ACT ==========
-        this.applyControls(agent, outputs[0], outputs[1], dt);
+        this.applyControls(agent, outputs[0], outputs[1], outputs[2], dt);
 
         // ========== EVALUATE ==========
         agent.timeSurvived += dt;
 
-        // Distance traveled (negative Z = forward in this sim)
+        // Distance traveled forward (negative Z = forward)
         const deltaZ = agent.lastZ - pos.z;
         if (deltaZ > 0) {
             agent.distanceTraveled += deltaZ;
         }
         agent.lastZ = pos.z;
 
-        // Wrong way detection: on right side lanes, traffic moves in -Z.
-        // If car is moving +Z significantly, it's going wrong way.
+        // Current lane detection
+        agent.currentLane = this.detectLane(pos.x);
+
+        // Lane deviation from center
+        const laneCenter = ALL_LANE_POSITIONS[agent.currentLane] ?? pos.x;
+        const deviation = Math.abs(pos.x - laneCenter);
+        agent.laneDeviationAccum += deviation * dt;
+
+        // Wrong lane detection (in oncoming lanes = x < 0)
+        if (pos.x < RIGHT_LANE_CENTER_MIN) {
+            agent.wrongLaneTime += dt;
+        }
+
+        // Wrong way detection (moving +Z = against traffic in right lanes)
         if (linvel.z > 3) {
             agent.wrongWayTime += dt;
+        }
+
+        // Steering smoothness tracking
+        const steerDelta = Math.abs(outputs[0] - agent.lastSteering);
+        agent.smoothSteeringAccum += steerDelta;
+        agent.lastSteering = outputs[0];
+
+        // Collision / imminent crash detection via front sensors
+        const frontSensorAvg = (sensorReading.distances[2] + sensorReading.distances[3] + sensorReading.distances[4]) / 3;
+        if (frontSensorAvg > 0.8) { // Very close hit on front sensors
+            agent.crashCount++;
+        }
+
+        // Overtake tracking: if agent is beside or just passed a traffic car while in a valid right lane
+        for (const trafficMesh of obstacles) {
+            const tPos = trafficMesh.position;
+            const zDiff = pos.z - tPos.z;
+            const xDiff = Math.abs(pos.x - tPos.x);
+            // Agent just passed a traffic car (was behind, now ahead) and is in a different lane
+            if (zDiff < -2 && zDiff > -8 && xDiff > 2 && xDiff < 6 && pos.x > 0) {
+                agent.overtakeCount += dt * 0.1; // Gradual credit
+            }
         }
 
         // Stuck detection
@@ -337,14 +421,15 @@ export class TrainingManager {
             agent.stuckTime = Math.max(0, agent.stuckTime - dt * 2);
         }
 
-        // Kill conditions
+        // ========== KILL CONDITIONS ==========
         const offRoad = pos.x < ROAD_LEFT_EDGE - 2 || pos.x > ROAD_RIGHT_EDGE + 2;
         const flipped = pos.y < -1 || pos.y > 4;
         const stuck = agent.stuckTime > 5;
-        const wrongWay = agent.wrongWayTime > 3;
-        const tooFarBack = pos.z > 50; // Went backwards too far
+        const wrongWayTooLong = agent.wrongWayTime > 3;
+        const tooFarBack = pos.z > 50;
+        const wrongLaneTooLong = agent.wrongLaneTime > 6;
 
-        if (offRoad || flipped || stuck || wrongWay || tooFarBack) {
+        if (offRoad || flipped || stuck || wrongWayTooLong || tooFarBack || wrongLaneTooLong) {
             agent.alive = false;
             agent.mesh.visible = false;
             this.clearRayVisualization(agent);
@@ -355,25 +440,106 @@ export class TrainingManager {
     }
 
     /**
-     * Apply neural network outputs to the vehicle controller.
-     * This mirrors the player's updateCarControl() logic exactly.
+     * Detect which lane (0-3) the car is closest to.
      */
-    private applyControls(agent: AgentCar, steerOutput: number, accelOutput: number, dt: number): void {
+    private detectLane(x: number): number {
+        let minDist = Infinity;
+        let bestIdx = 2; // default to right lane
+        for (let i = 0; i < ALL_LANE_POSITIONS.length; i++) {
+            const d = Math.abs(x - ALL_LANE_POSITIONS[i]);
+            if (d < minDist) {
+                minDist = d;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    /**
+     * Get traffic awareness: distance to nearest car ahead, and whether adjacent lanes are clear.
+     * This gives the NN the information it needs to decide when to overtake.
+     */
+    private getTrafficAwareness(pos: { x: number; y: number; z: number }, obstacles: THREE.Mesh[]): {
+        aheadDist: number;
+        leftClear: number;
+        rightClear: number;
+    } {
+        const scanRange = 50;
+        let closestAhead = scanRange;
+        let leftClear = 1.0;
+        let rightClear = 1.0;
+
+        const currentLaneIdx = this.detectLane(pos.x);
+        const currentLaneX = ALL_LANE_POSITIONS[currentLaneIdx];
+
+        for (const mesh of obstacles) {
+            const tPos = mesh.position;
+
+            // Only care about traffic ahead of us (in -Z direction)
+            const dz = pos.z - tPos.z;
+            if (dz < 0 || dz > scanRange) continue;
+
+            const dx = tPos.x - pos.x;
+
+            // Traffic in our lane (within ±2m laterally)?
+            if (Math.abs(dx) < 2.5) {
+                closestAhead = Math.min(closestAhead, dz);
+            }
+
+            // Check left lane (-4m from current lane center)
+            const leftLaneX = currentLaneX - LANE_WIDTH;
+            if (Math.abs(tPos.x - leftLaneX) < 2.5 && dz < 30) {
+                leftClear = 0.0;
+            }
+
+            // Check right lane (+4m from current lane center)
+            const rightLaneX = currentLaneX + LANE_WIDTH;
+            if (Math.abs(tPos.x - rightLaneX) < 2.5 && dz < 30) {
+                rightClear = 0.0;
+            }
+        }
+
+        // Don't allow lane change into oncoming lanes
+        if (currentLaneIdx <= 1) {
+            // Already in left lanes — left is more oncoming
+            leftClear = 0.0;
+        }
+        if (currentLaneIdx === 2) {
+            // In rightmost valid lane — left goes to center divider (risky)
+            leftClear = 0.0;
+        }
+
+        // Don't allow going further right than lane 3
+        if (currentLaneIdx >= 3) {
+            rightClear = 0.0;
+        }
+
+        return {
+            aheadDist: 1.0 - Math.min(1.0, closestAhead / scanRange),
+            leftClear,
+            rightClear
+        };
+    }
+
+    /**
+     * Apply neural network outputs to the Rapier vehicle controller.
+     * This mirrors the player's updateCarControl() logic EXACTLY from the main game.
+     */
+    private applyControls(agent: AgentCar, steerOutput: number, accelOutput: number, laneChangeOutput: number, dt: number): void {
         const vc = agent.vehicleController;
         const body = agent.physicsBody;
 
-        // Acceleration: map output to engine force
+        // === ENGINE FORCE ===
+        // Same step/max as player car
         const accelStep = 40;
         const maxForce = 2000;
 
         if (accelOutput > 0.1) {
-            // Accelerate forward (negative direction matches player car convention)
             agent.accelerateForce = Math.max(-maxForce, agent.accelerateForce - accelStep * accelOutput);
         } else if (accelOutput < -0.3) {
-            // Brake
             agent.accelerateForce = Math.min(maxForce, agent.accelerateForce + accelStep * Math.abs(accelOutput));
         } else {
-            // Coast — let engine brake reduce speed
+            // Coast
             if (body.isSleeping && body.isSleeping()) body.wakeUp();
         }
 
@@ -381,12 +547,20 @@ export class TrainingManager {
             vc.setWheelEngineForce(i, agent.accelerateForce);
         }
 
-        // Steering
-        const steerRate = 1.5;
-        const steerTarget = steerOutput;
+        // === STEERING ===
+        // Combine steer output with lane change intent for smooth lane changes
+        let effectiveSteer = steerOutput;
 
-        if (Math.abs(steerTarget) > 0.05) {
-            agent.steeringValue += steerTarget * steerRate * dt;
+        // If lane change intent is strong, blend it into steering
+        if (Math.abs(laneChangeOutput) > 0.3) {
+            const laneChangeBias = laneChangeOutput * 0.4; // Gentle bias
+            effectiveSteer = effectiveSteer * 0.6 + laneChangeBias * 0.4;
+        }
+
+        // Same steering dynamics as player car
+        const steerRate = 1.5;
+        if (Math.abs(effectiveSteer) > 0.05) {
+            agent.steeringValue += effectiveSteer * steerRate * dt;
         } else {
             if (agent.steeringValue > 0) agent.steeringValue = Math.max(0, agent.steeringValue - steerRate * 1.5 * dt);
             else if (agent.steeringValue < 0) agent.steeringValue = Math.min(0, agent.steeringValue + steerRate * 1.5 * dt);
@@ -396,14 +570,17 @@ export class TrainingManager {
         const linvel = body.linvel();
         const speed = Math.sqrt(linvel.x * linvel.x + linvel.z * linvel.z);
 
+        // Dynamic steering angle (reduces at high speed — same as player)
         const baseSteerAngle = Math.PI / 4;
         const dynamicSteerAngle = baseSteerAngle * Math.max(0.15, 1.0 - (speed / 60));
         const steering = dynamicSteerAngle * agent.steeringValue;
 
+        // Front wheels steer only (same as player)
         vc.setWheelSteering(0, steering);
         vc.setWheelSteering(1, steering);
 
-        // Speed limiting (same as player)
+        // === SPEED LIMITING ===
+        // Identical to player car: reduce max speed when turning
         const steerIntensity = Math.abs(steering) / baseSteerAngle;
         const baseMaxSpeed = 70;
         const finalMaxSpeed = baseMaxSpeed * (1.0 - steerIntensity * 0.4);
@@ -413,11 +590,13 @@ export class TrainingManager {
             body.setLinvel({ x: linvel.x * factor, y: linvel.y * factor, z: linvel.z * factor }, true);
         }
 
-        // Auto brake when coasting
+        // === BRAKING ===
         let brakePower = 0;
+        // Auto-brake when coasting (engine braking)
         if (Math.abs(accelOutput) < 0.1 && speed > 0.1) {
             brakePower = 5;
         }
+        // Active braking
         if (accelOutput < -0.3) {
             brakePower = 50 * Math.abs(accelOutput);
         }
@@ -425,32 +604,76 @@ export class TrainingManager {
             vc.setWheelBrake(i, brakePower);
         }
 
-        // Update vehicle controller
+        // Update vehicle controller physics step
         vc.updateVehicle(dt);
     }
 
     /**
-     * Calculate fitness for an agent.
+     * Comprehensive fitness function.
+     * 
+     * Rewards:
+     *   - Distance traveled forward (primary)
+     *   - Maintaining good speed
+     *   - Staying centered in lane
+     *   - Smooth steering (no jerking)
+     *   - Successful overtakes
+     *   - Survival time
+     * 
+     * Penalties:
+     *   - Being in oncoming (wrong) lanes
+     *   - Going the wrong direction
+     *   - Lane deviation (not centered)
+     *   - Collisions / near-misses
+     *   - Jerky steering
      */
     private calculateFitness(agent: AgentCar): number {
         let fitness = 0;
 
-        // Primary: distance traveled forward
-        fitness += agent.distanceTraveled * 2.0;
+        // ====== REWARDS ======
 
-        // Secondary: reward speed
-        fitness += agent.timeSurvived * Math.max(0, agent.lastSpeed) * 0.1;
+        // Primary: distance traveled forward (strongest signal)
+        fitness += agent.distanceTraveled * 3.0;
 
-        // Survival bonus
-        fitness += agent.timeSurvived * 0.5;
+        // Speed reward: faster is better (up to a point)
+        fitness += agent.avgSpeed * agent.timeSurvived * 0.15;
 
-        // Penalty: wrong way
-        fitness -= agent.wrongWayTime * 50;
+        // Survival bonus (mild — we don't want cars that just sit still)
+        fitness += agent.timeSurvived * 0.3;
 
-        // Penalty: being in left (oncoming) lanes
+        // Lane centering reward: inverse of accumulated deviation
+        // Lower deviation = higher reward
+        const laneKeepingScore = Math.max(0, agent.timeSurvived * 2 - agent.laneDeviationAccum * 0.5);
+        fitness += laneKeepingScore;
+
+        // Smooth steering reward
+        const avgJerk = agent.smoothSteeringAccum / Math.max(1, agent.speedSamples);
+        const smoothnessBonus = Math.max(0, 1.0 - avgJerk * 2) * agent.timeSurvived * 0.5;
+        fitness += smoothnessBonus;
+
+        // Overtake reward
+        fitness += agent.overtakeCount * 20;
+
+        // ====== PENALTIES ======
+
+        // Wrong lane (oncoming)
+        fitness -= agent.wrongLaneTime * 40;
+
+        // Wrong direction
+        fitness -= agent.wrongWayTime * 60;
+
+        // Near-collisions
+        fitness -= agent.crashCount * 5;
+
+        // Off-road presence (x position)
         const pos = agent.physicsBody?.isValid() ? agent.physicsBody.translation() : null;
-        if (pos && pos.x < 0) {
-            fitness -= 30;
+        if (pos) {
+            // Penalty for being outside the right lanes
+            if (pos.x < 0) {
+                fitness -= 25; // In oncoming lanes
+            }
+            if (pos.x > ROAD_RIGHT_EDGE || pos.x < ROAD_LEFT_EDGE) {
+                fitness -= 50; // Off road entirely
+            }
         }
 
         return Math.max(0, fitness);
@@ -460,7 +683,6 @@ export class TrainingManager {
      * End current generation, select best, breed next generation.
      */
     private endGeneration(): void {
-        // Sort by fitness (descending)
         this.agents.sort((a, b) => b.fitness - a.fitness);
 
         const best = this.agents[0];
@@ -472,7 +694,11 @@ export class TrainingManager {
             this.bestBrainAllTime = NeuralNetwork.clone(best.brain);
         }
 
-        console.log(`Gen ${this.generation} | Best: ${this.bestFitness.toFixed(1)} | All-Time: ${this.bestFitnessAllTime.toFixed(1)}`);
+        console.log(
+            `Gen ${this.generation} | Best: ${this.bestFitness.toFixed(1)} | All-Time: ${this.bestFitnessAllTime.toFixed(1)} | ` +
+            `Dist: ${best.distanceTraveled.toFixed(0)}m | AvgSpd: ${best.avgSpeed.toFixed(1)} | ` +
+            `LaneDev: ${best.laneDeviationAccum.toFixed(1)} | Overtakes: ${best.overtakeCount.toFixed(1)}`
+        );
 
         if (this.onGenerationEnd) {
             this.onGenerationEnd(this.generation, this.bestFitness);
@@ -498,7 +724,7 @@ export class TrainingManager {
             if (agent.physicsBody) {
                 try {
                     this.physics.world.removeRigidBody(agent.physicsBody);
-                } catch (e) {
+                } catch (_e) {
                     // Already removed
                 }
             }
@@ -550,7 +776,6 @@ export class TrainingManager {
             return;
         }
 
-        // Clear old rays
         while (agent.rayGroup.children.length > 0) {
             const child = agent.rayGroup.children[0] as THREE.Line;
             child.geometry.dispose();

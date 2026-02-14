@@ -6,7 +6,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <link type="text/css" rel="stylesheet" href="main.css">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;800&family=Orbitron:wght@700&display=swap"
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
     rel="stylesheet">
 </head>
 
@@ -17,8 +18,9 @@
     <!-- Top Left: Training Stats Panel -->
     <div id="training-panel">
       <div class="panel-header">
-        <span class="panel-icon">🧠</span>
-        <span>NEUROEVOLUTION TRAINING</span>
+        <div class="header-dot"></div>
+        <span>NEUROEVOLUTION</span>
+        <span class="header-tag">TRAINING</span>
       </div>
       <div class="stat-grid">
         <div class="stat-row">
@@ -26,7 +28,7 @@
           <span id="gen-value" class="stat-value accent">1</span>
         </div>
         <div class="stat-row">
-          <span class="stat-label">ALIVE</span>
+          <span class="stat-label">POPULATION</span>
           <span id="alive-value" class="stat-value">0 / 30</span>
         </div>
         <div class="stat-row">
@@ -38,37 +40,42 @@
           <span id="best-fitness-value" class="stat-value gold">0</span>
         </div>
         <div class="stat-row">
-          <span class="stat-label">TIMER</span>
-          <span id="timer-value" class="stat-value dim">0s / 25s</span>
+          <span class="stat-label">ELAPSED</span>
+          <span id="timer-value" class="stat-value dim">0.0s / 25s</span>
         </div>
       </div>
+      <div class="divider"></div>
       <div class="fitness-graph-container">
-        <span class="graph-label">FITNESS HISTORY</span>
+        <span class="graph-label">FITNESS OVER GENERATIONS</span>
         <canvas id="fitness-graph" width="260" height="80"></canvas>
       </div>
     </div>
 
     <!-- Top Right: Action Buttons -->
     <div id="action-panel">
-      <button id="follow-toggle" class="action-btn">🎥 FREE CAMERA</button>
-      <button id="rays-toggle" class="action-btn active">🔦 RAYS ON</button>
-      <button id="minimap-toggle" class="action-btn">🗺️ MINIMAP</button>
-      <button id="export-btn" class="action-btn export">💾 EXPORT MODEL</button>
-      <button id="import-btn" class="action-btn">📂 IMPORT MODEL</button>
-      <button id="reset-btn" class="action-btn danger">🔄 RESET</button>
+      <button id="follow-toggle" class="action-btn">FREE CAMERA</button>
+      <button id="rays-toggle" class="action-btn active">SENSOR RAYS</button>
+      <button id="minimap-toggle" class="action-btn">OVERVIEW MAP</button>
+      <div class="btn-divider"></div>
+      <button id="export-btn" class="action-btn export">EXPORT MODEL</button>
+      <button id="import-btn" class="action-btn">IMPORT MODEL</button>
+      <div class="btn-divider"></div>
+      <button id="reset-btn" class="action-btn danger">RESET TRAINING</button>
     </div>
 
     <!-- Bottom Right: Speedometer (hidden unless following) -->
     <div id="speedometer-container" style="display: none;">
       <div id="gauge-container">
         <svg id="speed-gauge" viewBox="0 0 200 200">
-          <circle cx="100" cy="100" r="90" fill="rgba(0,0,0,0.6)" stroke="rgba(255,255,255,0.1)" stroke-width="2" />
+          <circle cx="100" cy="100" r="90" fill="rgba(0,0,0,0.7)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" />
           <g id="gauge-ticks"></g>
-          <rect x="65" y="125" width="70" height="30" rx="4" fill="rgba(255,255,255,0.05)" />
-          <line id="speed-needle" x1="100" y1="100" x2="100" y2="25" stroke="#e82127" stroke-width="3"
-            transform-origin="100 100" />
-          <circle cx="100" cy="100" r="5" fill="#e82127" />
-          <text x="100" y="120" text-anchor="middle" fill="#888" font-size="8" font-weight="700">MPH</text>
+          <rect x="65" y="125" width="70" height="30" rx="4" fill="rgba(255,255,255,0.03)"
+            stroke="rgba(255,255,255,0.06)" stroke-width="0.5" />
+          <line id="speed-needle" x1="100" y1="100" x2="100" y2="25" stroke="#e82127" stroke-width="2.5"
+            stroke-linecap="round" transform-origin="100 100" />
+          <circle cx="100" cy="100" r="4" fill="#e82127" />
+          <text x="100" y="120" text-anchor="middle" fill="rgba(255,255,255,0.35)" font-size="8" font-weight="600"
+            font-family="Inter">MPH</text>
         </svg>
         <div id="speed-lcd">
           <span id="speed-value">0</span>
@@ -82,7 +89,9 @@
   <div id="minimap-modal" style="display: none;">
     <div id="minimap-content">
       <div id="minimap-header">
-        <span>📡 TOP-DOWN VIEW</span>
+        <div class="header-dot"></div>
+        <span>OVERVIEW</span>
+        <span class="header-tag">TOP-DOWN</span>
       </div>
       <div id="minimap-renderer"></div>
     </div>
