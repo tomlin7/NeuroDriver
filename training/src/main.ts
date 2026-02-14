@@ -39,6 +39,9 @@ const LEVEL_LENGTH = 800;       // 800 meters of road
 const ROAD_WIDTH = 24;
 const LANE_POSITIONS = [-6, -2, 2, 6]; // 4 lanes same as original
 
+// Road wall meshes (added to scene for raycast detection)
+let wallMeshes: THREE.Mesh[] = [];
+
 // AI Traffic (right-side oncoming)
 class AIVehicle {
     mesh: THREE.Mesh;
@@ -180,7 +183,7 @@ let raysToggle: HTMLElement | null;
 let exportBtn: HTMLElement | null;
 let importBtn: HTMLElement | null;
 let resetBtn: HTMLElement | null;
-let minimapModal: HTMLElement | null;
+
 let minimapToggleBtn: HTMLElement | null;
 let speedometerContainer: HTMLElement | null;
 
@@ -233,12 +236,13 @@ async function init() {
     minimapCamera.position.set(4, 100, -LEVEL_LENGTH / 2);
     minimapCamera.lookAt(4, 0, -LEVEL_LENGTH / 2);
 
-    const minimapDiv = document.getElementById('minimap-renderer');
-    if (minimapDiv) {
+    // Overview Panel (inline, always on)
+    const overviewDiv = document.getElementById('overview-renderer');
+    if (overviewDiv) {
         minimapRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-        minimapRenderer.setSize(minimapDiv.clientWidth, minimapDiv.clientHeight);
+        minimapRenderer.setSize(overviewDiv.clientWidth, overviewDiv.clientHeight);
         minimapRenderer.setPixelRatio(window.devicePixelRatio);
-        minimapDiv.appendChild(minimapRenderer.domElement);
+        overviewDiv.appendChild(minimapRenderer.domElement);
     }
 
     stats = new Stats();
@@ -257,7 +261,6 @@ async function init() {
     exportBtn = document.getElementById('export-btn');
     importBtn = document.getElementById('import-btn');
     resetBtn = document.getElementById('reset-btn');
-    minimapModal = document.getElementById('minimap-modal');
     minimapToggleBtn = document.getElementById('minimap-toggle');
     speedometerContainer = document.getElementById('speedometer-container');
 
@@ -426,16 +429,14 @@ function setupControls() {
         });
     }
 
-    // Minimap modal toggle
-    if (minimapToggleBtn && minimapModal) {
+    // Minimap toggle (show/hide overview panel)
+    if (minimapToggleBtn) {
+        const overviewPanel = document.getElementById('overview-panel');
         minimapToggleBtn.addEventListener('click', () => {
-            const isVisible = minimapModal!.style.display === 'flex';
-            minimapModal!.style.display = isVisible ? 'none' : 'flex';
-        });
-        // Close on clicking backdrop
-        minimapModal.addEventListener('click', (e) => {
-            if (e.target === minimapModal) {
-                minimapModal!.style.display = 'none';
+            if (overviewPanel) {
+                const isVisible = overviewPanel.style.display !== 'none';
+                overviewPanel.style.display = isVisible ? 'none' : 'block';
+                (minimapToggleBtn as HTMLElement).classList.toggle('active', !isVisible);
             }
         });
     }
@@ -537,6 +538,30 @@ function createFixedLevel() {
     createLine(0.3, LEVEL_LENGTH, -8, -LEVEL_LENGTH / 2); // Outer left
     createLine(0.3, LEVEL_LENGTH, 8, -LEVEL_LENGTH / 2);  // Outer right
 
+    // ===== PHYSICAL ROAD WALLS =====
+    // These are invisible tall boxes along both edges of the road.
+    // Rays will physically hit them, and cars will collide with them.
+    const wallHeight = 2;
+    const wallThickness = 1;
+
+    // Left wall
+    const leftWallGeo = new THREE.BoxGeometry(wallThickness, wallHeight, LEVEL_LENGTH);
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xff3333, transparent: true, opacity: 0.15 });
+    const leftWall = new THREE.Mesh(leftWallGeo, wallMat);
+    leftWall.position.set(-13 - wallThickness / 2, wallHeight / 2, -LEVEL_LENGTH / 2);
+    scene.add(leftWall);
+    physics.addMesh(leftWall, 0); // mass=0 = static
+
+    // Right wall
+    const rightWallGeo = new THREE.BoxGeometry(wallThickness, wallHeight, LEVEL_LENGTH);
+    const rightWall = new THREE.Mesh(rightWallGeo, wallMat.clone());
+    rightWall.position.set(13 + wallThickness / 2, wallHeight / 2, -LEVEL_LENGTH / 2);
+    scene.add(rightWall);
+    physics.addMesh(rightWall, 0);
+
+    // Store wall meshes for sensor raycasting
+    wallMeshes = [leftWall, rightWall];
+
     // ===== FINISH LINE =====
     const finishGeo = new THREE.PlaneGeometry(ROAD_WIDTH, 2);
     const finishMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
@@ -596,8 +621,8 @@ function animate() {
     // Update traffic
     trafficManager.update();
 
-    // Update training — pass traffic meshes
-    trainingManager.trafficMeshes = trafficManager.getMeshes();
+    // Update training — pass traffic meshes + wall meshes as obstacles
+    trainingManager.trafficMeshes = [...trafficManager.getMeshes(), ...wallMeshes];
     trainingManager.update(dt);
 
     // Update camera
@@ -616,9 +641,9 @@ function animate() {
     // Render
     renderer.render(scene, camera);
 
-    // Minimap
-    if (minimapCamera && minimapRenderer && minimapModal && minimapModal.style.display === 'flex') {
-        // Show full track top-down
+    // Overview panel (always render when panel visible)
+    const overviewPanel = document.getElementById('overview-panel');
+    if (minimapCamera && minimapRenderer && overviewPanel && overviewPanel.style.display !== 'none') {
         const bestAgent = trainingManager.getBestAliveAgent();
         const centerZ = bestAgent ? bestAgent.mesh.position.z : -LEVEL_LENGTH / 2;
         minimapCamera.position.set(4, 100, centerZ);

@@ -51,11 +51,21 @@
       </div>
     </div>
 
+    <!-- Left Side: Overview Panel (below training panel) -->
+    <div id="overview-panel">
+      <div class="panel-header">
+        <div class="header-dot green"></div>
+        <span>OVERVIEW</span>
+        <span class="header-tag">TOP-DOWN</span>
+      </div>
+      <div id="overview-renderer"></div>
+    </div>
+
     <!-- Top Right: Action Buttons -->
     <div id="action-panel">
       <button id="follow-toggle" class="action-btn">FREE CAMERA</button>
       <button id="rays-toggle" class="action-btn active">SENSOR RAYS</button>
-      <button id="minimap-toggle" class="action-btn">OVERVIEW MAP</button>
+      <button id="minimap-toggle" class="action-btn active">OVERVIEW MAP</button>
       <div class="btn-divider"></div>
       <button id="export-btn" class="action-btn export">EXPORT MODEL</button>
       <button id="import-btn" class="action-btn">IMPORT MODEL</button>
@@ -83,18 +93,6 @@
       </div>
     </div>
 
-  </div>
-
-  <!-- Minimap Modal -->
-  <div id="minimap-modal" style="display: none;">
-    <div id="minimap-content">
-      <div id="minimap-header">
-        <div class="header-dot"></div>
-        <span>OVERVIEW</span>
-        <span class="header-tag">TOP-DOWN</span>
-      </div>
-      <div id="minimap-renderer"></div>
-    </div>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

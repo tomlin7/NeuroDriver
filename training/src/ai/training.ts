@@ -529,14 +529,32 @@ export class TrainingManager {
         const vc = agent.vehicleController;
         const body = agent.physicsBody;
 
+        // Read front sensor proximity (higher = closer to obstacle)
+        const frontProximity = agent.sensorReading
+            ? (agent.sensorReading.distances[2] + agent.sensorReading.distances[3] + agent.sensorReading.distances[4]) / 3
+            : 0;
+
         // === ENGINE FORCE ===
-        // Same step/max as player car
         const accelStep = 40;
         const maxForce = 2000;
 
-        if (accelOutput > 0.1) {
+        // If obstacle is close ahead, override accel to brake/reverse
+        if (frontProximity > 0.6) {
+            // Strong obstacle presence — apply braking force
+            const brakeIntensity = (frontProximity - 0.6) / 0.4; // 0..1
+            agent.accelerateForce = Math.min(maxForce * 0.3, agent.accelerateForce + accelStep * brakeIntensity * 2);
+
+            // If very close and nearly stopped, allow slight reverse to create space
+            const linvel = body.linvel();
+            const speed = Math.sqrt(linvel.x * linvel.x + linvel.z * linvel.z);
+            if (frontProximity > 0.85 && speed < 2) {
+                agent.accelerateForce = maxForce * 0.15; // Gentle reverse
+            }
+        } else if (accelOutput > 0.1) {
+            // Normal acceleration
             agent.accelerateForce = Math.max(-maxForce, agent.accelerateForce - accelStep * accelOutput);
         } else if (accelOutput < -0.3) {
+            // NN-requested braking
             agent.accelerateForce = Math.min(maxForce, agent.accelerateForce + accelStep * Math.abs(accelOutput));
         } else {
             // Coast
@@ -548,16 +566,29 @@ export class TrainingManager {
         }
 
         // === STEERING ===
-        // Combine steer output with lane change intent for smooth lane changes
         let effectiveSteer = steerOutput;
 
-        // If lane change intent is strong, blend it into steering
+        // Lane change: slow down first, then steer
         if (Math.abs(laneChangeOutput) > 0.3) {
-            const laneChangeBias = laneChangeOutput * 0.4; // Gentle bias
-            effectiveSteer = effectiveSteer * 0.6 + laneChangeBias * 0.4;
+            const linvel = body.linvel();
+            const speed = Math.sqrt(linvel.x * linvel.x + linvel.z * linvel.z);
+
+            // Only allow lane change steering when speed is manageable
+            // At high speed, reduce lane change aggressiveness
+            const speedFactor = Math.max(0.2, 1.0 - speed / 40);
+            const laneChangeBias = laneChangeOutput * 0.4 * speedFactor;
+            effectiveSteer = effectiveSteer * 0.5 + laneChangeBias * 0.5;
+
+            // If obstacle ahead + lane changing, apply additional braking to slow down first
+            if (frontProximity > 0.4 && speed > 8) {
+                agent.accelerateForce = Math.min(agent.accelerateForce + accelStep * 0.5, maxForce * 0.2);
+                for (let i = 0; i < 4; i++) {
+                    vc.setWheelEngineForce(i, agent.accelerateForce);
+                }
+            }
         }
 
-        // Same steering dynamics as player car
+        // Steering dynamics (same as player car)
         const steerRate = 1.5;
         if (Math.abs(effectiveSteer) > 0.05) {
             agent.steeringValue += effectiveSteer * steerRate * dt;
@@ -567,12 +598,12 @@ export class TrainingManager {
         }
         agent.steeringValue = Math.max(-1, Math.min(1, agent.steeringValue));
 
-        const linvel = body.linvel();
-        const speed = Math.sqrt(linvel.x * linvel.x + linvel.z * linvel.z);
+        const linvel2 = body.linvel();
+        const speed2 = Math.sqrt(linvel2.x * linvel2.x + linvel2.z * linvel2.z);
 
         // Dynamic steering angle (reduces at high speed — same as player)
         const baseSteerAngle = Math.PI / 4;
-        const dynamicSteerAngle = baseSteerAngle * Math.max(0.15, 1.0 - (speed / 60));
+        const dynamicSteerAngle = baseSteerAngle * Math.max(0.15, 1.0 - (speed2 / 60));
         const steering = dynamicSteerAngle * agent.steeringValue;
 
         // Front wheels steer only (same as player)
@@ -580,25 +611,29 @@ export class TrainingManager {
         vc.setWheelSteering(1, steering);
 
         // === SPEED LIMITING ===
-        // Identical to player car: reduce max speed when turning
         const steerIntensity = Math.abs(steering) / baseSteerAngle;
         const baseMaxSpeed = 70;
         const finalMaxSpeed = baseMaxSpeed * (1.0 - steerIntensity * 0.4);
 
-        if (speed > finalMaxSpeed) {
-            const factor = finalMaxSpeed / speed;
-            body.setLinvel({ x: linvel.x * factor, y: linvel.y * factor, z: linvel.z * factor }, true);
+        if (speed2 > finalMaxSpeed) {
+            const factor = finalMaxSpeed / speed2;
+            body.setLinvel({ x: linvel2.x * factor, y: linvel2.y * factor, z: linvel2.z * factor }, true);
         }
 
         // === BRAKING ===
         let brakePower = 0;
         // Auto-brake when coasting (engine braking)
-        if (Math.abs(accelOutput) < 0.1 && speed > 0.1) {
+        if (Math.abs(accelOutput) < 0.1 && speed2 > 0.1) {
             brakePower = 5;
         }
-        // Active braking
+        // NN-requested braking
         if (accelOutput < -0.3) {
             brakePower = 50 * Math.abs(accelOutput);
+        }
+        // Obstacle-reactive braking (overrides if stronger)
+        if (frontProximity > 0.5) {
+            const obstacleBrake = (frontProximity - 0.5) * 120; // Up to 60 brake force
+            brakePower = Math.max(brakePower, obstacleBrake);
         }
         for (let i = 0; i < 4; i++) {
             vc.setWheelBrake(i, brakePower);
