@@ -1,19 +1,12 @@
 :root {
-    --bg-main: #000000;
-    --fg-primary: rgba(255, 255, 255, 0.92);
-    --fg-secondary: rgba(255, 255, 255, 0.42);
-    --fg-dim: rgba(255, 255, 255, 0.22);
-    --fg-accent: #4f8ff7;
-    --accent-glow: rgba(79, 143, 247, 0.15);
-    --tesla-red: #e82127;
-    --gold: #e0a800;
-    --gold-dim: rgba(224, 168, 0, 0.12);
-    --danger-dim: rgba(232, 33, 39, 0.1);
+    --bg: #000;
+    --fg: rgba(255, 255, 255, 0.88);
+    --fg2: rgba(255, 255, 255, 0.4);
+    --fg3: rgba(255, 255, 255, 0.18);
+    --accent: #4f8ff7;
+    --red: #e82127;
+    --panel: rgba(10, 10, 14, 0.8);
     --border: rgba(255, 255, 255, 0.07);
-    --border-hover: rgba(255, 255, 255, 0.14);
-    --panel-bg: rgba(10, 10, 14, 0.82);
-    --lcd-bg: rgba(255, 255, 255, 0.03);
-    --needle-rot: -150deg;
 }
 
 * {
@@ -24,77 +17,46 @@
 
 body {
     overflow: hidden;
-    background-color: var(--bg-main);
-    font-family: 'Inter', -apple-system, system-ui, sans-serif;
-    color: var(--fg-primary);
+    background: var(--bg);
+    font-family: 'Inter', system-ui, sans-serif;
+    color: var(--fg);
     -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
 }
 
-/* =================== HUD OVERLAY =================== */
 #hud-overlay {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
+    inset: 0;
     pointer-events: none;
     z-index: 1000;
-    padding: 16px;
+    padding: 12px;
 }
 
-/* =================== TRAINING PANEL (Top Left) =================== */
+/* ===== TRAINING PANEL ===== */
 #training-panel {
     position: absolute;
-    top: 16px;
-    left: 16px;
-    width: 264px;
-    background: var(--panel-bg);
-    backdrop-filter: blur(20px) saturate(130%);
-    -webkit-backdrop-filter: blur(20px) saturate(130%);
+    top: 12px;
+    left: 12px;
+    width: 248px;
+    background: var(--panel);
+    backdrop-filter: blur(16px);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 14px 16px;
+    border-radius: 8px;
+    padding: 12px;
     pointer-events: auto;
 }
 
-.panel-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    color: var(--fg-secondary);
-    margin-bottom: 14px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--border);
-}
-
-.header-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--fg-accent);
-    box-shadow: 0 0 6px var(--fg-accent);
-    flex-shrink: 0;
-}
-
-.header-tag {
-    color: var(--fg-accent);
-    background: var(--accent-glow);
-    padding: 2px 6px;
-    border-radius: 3px;
+.panel-title {
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.12em;
-    margin-left: auto;
+    color: var(--fg2);
+    margin-bottom: 10px;
 }
 
 .stat-grid {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 5px;
 }
 
 .stat-row {
@@ -106,207 +68,44 @@ body {
 .stat-label {
     font-size: 9px;
     font-weight: 600;
-    letter-spacing: 0.1em;
-    color: var(--fg-secondary);
-    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--fg2);
 }
 
 .stat-value {
     font-family: 'JetBrains Mono', monospace;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
-    color: var(--fg-primary);
-}
-
-.stat-value.accent {
-    color: var(--fg-accent);
-}
-
-.stat-value.gold {
-    color: var(--gold);
-}
-
-.stat-value.dim {
-    color: var(--fg-secondary);
-    font-size: 11px;
-}
-
-/* Divider */
-.divider {
-    height: 1px;
-    background: var(--border);
-    margin: 12px 0;
-}
-
-/* Fitness Graph */
-.fitness-graph-container {
-    padding-top: 0;
-}
-
-.graph-label {
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    color: var(--fg-dim);
-    display: block;
-    margin-bottom: 8px;
-    text-transform: uppercase;
+    color: var(--fg);
 }
 
 #fitness-graph {
     width: 100%;
-    height: 80px;
-    background: rgba(255, 255, 255, 0.015);
+    height: 64px;
+    margin-top: 8px;
+    background: rgba(255, 255, 255, 0.02);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
 }
 
-/* =================== ACTION PANEL (Top Right) =================== */
-#action-panel {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    pointer-events: auto;
-}
-
-.btn-divider {
-    height: 1px;
-    background: var(--border);
-    margin: 4px 0;
-}
-
-.action-btn {
-    background: var(--panel-bg);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid var(--border);
-    color: var(--fg-secondary);
-    padding: 7px 14px;
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    cursor: pointer;
-    border-radius: 6px;
-    transition: all 0.15s ease;
-    text-align: left;
-    white-space: nowrap;
-    font-family: 'Inter', sans-serif;
-    user-select: none;
-}
-
-.action-btn:hover {
-    color: var(--fg-primary);
-    border-color: var(--border-hover);
-    background: rgba(255, 255, 255, 0.04);
-}
-
-.action-btn:active {
-    transform: scale(0.98);
-}
-
-.action-btn.active {
-    color: var(--fg-accent);
-    border-color: rgba(79, 143, 247, 0.25);
-    background: var(--accent-glow);
-}
-
-.action-btn.export {
-    color: var(--gold);
-    border-color: rgba(224, 168, 0, 0.2);
-}
-
-.action-btn.export:hover {
-    border-color: rgba(224, 168, 0, 0.35);
-    background: var(--gold-dim);
-}
-
-.action-btn.danger {
-    color: rgba(232, 33, 39, 0.7);
-    border-color: rgba(232, 33, 39, 0.15);
-}
-
-.action-btn.danger:hover {
-    color: var(--tesla-red);
-    border-color: rgba(232, 33, 39, 0.3);
-    background: var(--danger-dim);
-}
-
-/* =================== SPEEDOMETER (Bottom Right) =================== */
-#speedometer-container {
-    position: absolute;
-    bottom: 16px;
-    right: 16px;
-}
-
-#gauge-container {
-    position: relative;
-    width: 150px;
-    height: 150px;
-}
-
-#speed-gauge {
-    width: 100%;
-    height: 100%;
-}
-
-#speed-needle {
-    transform: rotate(var(--needle-rot));
-    transition: transform 0.05s linear;
-    filter: drop-shadow(0 0 3px rgba(232, 33, 39, 0.5));
-}
-
-#speed-lcd {
-    position: absolute;
-    bottom: 33px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 50px;
-    height: 22px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-#speed-value {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--fg-primary);
-    text-shadow: 0 0 12px rgba(255, 255, 255, 0.3);
-}
-
-/* =================== OVERVIEW PANEL (Below Training Panel) =================== */
+/* ===== OVERVIEW PANEL ===== */
 #overview-panel {
     position: absolute;
-    top: 340px;
-    left: 16px;
-    width: 264px;
-    background: var(--panel-bg);
-    backdrop-filter: blur(20px) saturate(130%);
-    -webkit-backdrop-filter: blur(20px) saturate(130%);
+    top: 270px;
+    left: 12px;
+    width: 248px;
+    height: 360px;
+    background: var(--panel);
+    backdrop-filter: blur(16px);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 8px;
     overflow: hidden;
     pointer-events: auto;
 }
 
-#overview-panel .panel-header {
-    margin-bottom: 0;
-    padding: 10px 16px;
-}
-
-.header-dot.green {
-    background: #34c759;
-    box-shadow: 0 0 6px #34c759;
-}
-
 #overview-renderer {
-    width: 100%;
-    height: 220px;
-    position: relative;
+    width: 248px;
+    height: 360px;
 }
 
 #overview-renderer canvas {
@@ -315,8 +114,93 @@ body {
     height: 100% !important;
 }
 
-/* =================== THREE.JS ADJUSTMENTS =================== */
-canvas {
+/* ===== ACTION PANEL ===== */
+#action-panel {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    pointer-events: auto;
+}
+
+.action-btn {
+    background: var(--panel);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    color: var(--fg2);
+    padding: 6px 12px;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.12s;
+    text-align: left;
+    font-family: 'Inter', sans-serif;
+    user-select: none;
+}
+
+.action-btn:hover {
+    color: var(--fg);
+    border-color: rgba(255, 255, 255, 0.15);
+}
+
+.action-btn.on,
+.action-btn.active {
+    color: var(--accent);
+    border-color: rgba(79, 143, 247, 0.25);
+}
+
+.action-btn.danger {
+    color: rgba(232, 33, 39, 0.6);
+}
+
+.action-btn.danger:hover {
+    color: var(--red);
+    border-color: rgba(232, 33, 39, 0.3);
+}
+
+/* ===== SPEEDOMETER ===== */
+#speedometer-container {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+}
+
+#gauge-container {
+    position: relative;
+    width: 130px;
+    height: 130px;
+}
+
+#speed-gauge {
+    width: 100%;
+    height: 100%;
+}
+
+#speed-needle {
+    transform: rotate(var(--needle-rot, -150deg));
+    transition: transform 0.05s linear;
+}
+
+#speed-lcd {
+    position: absolute;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+}
+
+#speed-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--fg);
+}
+
+/* ===== THREE.JS CANVAS (direct child of body only) ===== */
+body>canvas {
     position: absolute;
     top: 0;
     left: 0;
@@ -326,7 +210,7 @@ canvas {
 #stats {
     position: absolute !important;
     top: auto !important;
-    bottom: 16px !important;
-    left: 16px !important;
-    opacity: 0.25;
+    bottom: 12px !important;
+    left: 12px !important;
+    opacity: 0.2;
 }

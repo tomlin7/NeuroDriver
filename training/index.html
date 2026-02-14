@@ -7,7 +7,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <link type="text/css" rel="stylesheet" href="main.css">
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
     rel="stylesheet">
 </head>
 
@@ -15,81 +15,49 @@
 
   <div id="hud-overlay">
 
-    <!-- Top Left: Training Stats Panel -->
+    <!-- Left: Stats -->
     <div id="training-panel">
-      <div class="panel-header">
-        <div class="header-dot"></div>
-        <span>NEUROEVOLUTION</span>
-        <span class="header-tag">TRAINING</span>
-      </div>
+      <div class="panel-title">NEUROEVOLUTION TRAINING</div>
       <div class="stat-grid">
-        <div class="stat-row">
-          <span class="stat-label">GENERATION</span>
-          <span id="gen-value" class="stat-value accent">1</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">POPULATION</span>
-          <span id="alive-value" class="stat-value">0 / 30</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">GEN FITNESS</span>
-          <span id="fitness-value" class="stat-value">0</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">BEST ALL-TIME</span>
-          <span id="best-fitness-value" class="stat-value gold">0</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">ELAPSED</span>
-          <span id="timer-value" class="stat-value dim">0.0s / 25s</span>
-        </div>
+        <div class="stat-row"><span class="stat-label">GEN</span><span id="gen-value" class="stat-value">1</span></div>
+        <div class="stat-row"><span class="stat-label">ALIVE</span><span id="alive-value" class="stat-value">0 /
+            30</span></div>
+        <div class="stat-row"><span class="stat-label">FITNESS</span><span id="fitness-value"
+            class="stat-value">0</span></div>
+        <div class="stat-row"><span class="stat-label">BEST</span><span id="best-fitness-value"
+            class="stat-value">0</span></div>
+        <div class="stat-row"><span class="stat-label">TIME</span><span id="timer-value" class="stat-value">0.0s /
+            25s</span></div>
       </div>
-      <div class="divider"></div>
-      <div class="fitness-graph-container">
-        <span class="graph-label">FITNESS OVER GENERATIONS</span>
-        <canvas id="fitness-graph" width="260" height="80"></canvas>
-      </div>
+      <canvas id="fitness-graph" width="232" height="64"></canvas>
     </div>
 
-    <!-- Left Side: Overview Panel (below training panel) -->
+    <!-- Left: Overview -->
     <div id="overview-panel">
-      <div class="panel-header">
-        <div class="header-dot green"></div>
-        <span>OVERVIEW</span>
-        <span class="header-tag">TOP-DOWN</span>
-      </div>
       <div id="overview-renderer"></div>
     </div>
 
-    <!-- Top Right: Action Buttons -->
+    <!-- Right: Actions -->
     <div id="action-panel">
-      <button id="follow-toggle" class="action-btn">FREE CAMERA</button>
-      <button id="rays-toggle" class="action-btn active">SENSOR RAYS</button>
-      <button id="minimap-toggle" class="action-btn active">OVERVIEW MAP</button>
-      <div class="btn-divider"></div>
-      <button id="export-btn" class="action-btn export">EXPORT MODEL</button>
-      <button id="import-btn" class="action-btn">IMPORT MODEL</button>
-      <div class="btn-divider"></div>
-      <button id="reset-btn" class="action-btn danger">RESET TRAINING</button>
+      <button id="follow-toggle" class="action-btn">FOLLOW</button>
+      <button id="rays-toggle" class="action-btn on">RAYS</button>
+      <button id="minimap-toggle" class="action-btn on">MAP</button>
+      <button id="export-btn" class="action-btn">EXPORT</button>
+      <button id="import-btn" class="action-btn">IMPORT</button>
+      <button id="reset-btn" class="action-btn danger">RESET</button>
     </div>
 
-    <!-- Bottom Right: Speedometer (hidden unless following) -->
+    <!-- Speedometer (follow mode only) -->
     <div id="speedometer-container" style="display: none;">
       <div id="gauge-container">
         <svg id="speed-gauge" viewBox="0 0 200 200">
-          <circle cx="100" cy="100" r="90" fill="rgba(0,0,0,0.7)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" />
+          <circle cx="100" cy="100" r="90" fill="rgba(0,0,0,0.7)" stroke="rgba(255,255,255,0.06)" stroke-width="1" />
           <g id="gauge-ticks"></g>
-          <rect x="65" y="125" width="70" height="30" rx="4" fill="rgba(255,255,255,0.03)"
-            stroke="rgba(255,255,255,0.06)" stroke-width="0.5" />
-          <line id="speed-needle" x1="100" y1="100" x2="100" y2="25" stroke="#e82127" stroke-width="2.5"
+          <line id="speed-needle" x1="100" y1="100" x2="100" y2="25" stroke="#e82127" stroke-width="2"
             stroke-linecap="round" transform-origin="100 100" />
-          <circle cx="100" cy="100" r="4" fill="#e82127" />
-          <text x="100" y="120" text-anchor="middle" fill="rgba(255,255,255,0.35)" font-size="8" font-weight="600"
-            font-family="Inter">MPH</text>
+          <circle cx="100" cy="100" r="3" fill="#e82127" />
         </svg>
-        <div id="speed-lcd">
-          <span id="speed-value">0</span>
-        </div>
+        <div id="speed-lcd"><span id="speed-value">0</span></div>
       </div>
     </div>
 

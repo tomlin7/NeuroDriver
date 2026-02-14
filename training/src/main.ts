@@ -228,19 +228,20 @@ async function init() {
     document.body.appendChild(renderer.domElement);
     renderer.setAnimationLoop(animate);
 
-    // Minimap
-    const minimapSize = 80;
+    // Overview camera — tall view matching road shape
+    const ovW = 40; // world units wide
+    const ovH = ovW * (360 / 248); // match panel aspect ratio
     minimapCamera = new THREE.OrthographicCamera(
-        -20, 20, minimapSize, -minimapSize, 1, 1000
+        -ovW / 2, ovW / 2, ovH / 2, -ovH / 2, 1, 1000
     );
     minimapCamera.position.set(4, 100, -LEVEL_LENGTH / 2);
     minimapCamera.lookAt(4, 0, -LEVEL_LENGTH / 2);
 
-    // Overview Panel (inline, always on)
+    // Overview Panel (inline)
     const overviewDiv = document.getElementById('overview-renderer');
     if (overviewDiv) {
         minimapRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-        minimapRenderer.setSize(overviewDiv.clientWidth, overviewDiv.clientHeight);
+        minimapRenderer.setSize(248, 360); // Match CSS dimensions
         minimapRenderer.setPixelRatio(window.devicePixelRatio);
         overviewDiv.appendChild(minimapRenderer.domElement);
     }
@@ -358,7 +359,7 @@ function setupControls() {
     if (followToggle) {
         followToggle.addEventListener('click', () => {
             cameraMode = cameraMode === 'free' ? 'follow' : 'free';
-            (followToggle as HTMLElement).textContent = cameraMode === 'follow' ? 'FOLLOWING BEST' : 'FREE CAMERA';
+            (followToggle as HTMLElement).textContent = cameraMode === 'follow' ? 'FOLLOWING' : 'FOLLOW';
             (followToggle as HTMLElement).classList.toggle('active', cameraMode === 'follow');
 
             // Show/hide speedometer based on mode
@@ -372,7 +373,7 @@ function setupControls() {
     if (raysToggle) {
         raysToggle.addEventListener('click', () => {
             trainingManager.showSensorRays = !trainingManager.showSensorRays;
-            (raysToggle as HTMLElement).textContent = trainingManager.showSensorRays ? 'SENSOR RAYS' : 'RAYS OFF';
+            (raysToggle as HTMLElement).textContent = trainingManager.showSensorRays ? 'RAYS' : 'RAYS OFF';
             (raysToggle as HTMLElement).classList.toggle('active', trainingManager.showSensorRays);
         });
     }
